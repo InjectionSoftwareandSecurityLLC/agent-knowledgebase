@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kb-harness"
+version = "0.1.0"
+description = "Plain-Markdown agent knowledgebase, static wiki generator, and multi-CLI KB Harness."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+  {name = "3ndG4me"}
+]
+dependencies = [
+  "fastapi>=0.115,<1.0",
+  "uvicorn[standard]>=0.30,<1.0",
+  "python-multipart>=0.0.9",
+  "markdown-it-py>=3.0",
+  "mdit-py-plugins>=0.4",
+  "Pygments>=2.18",
+  "PyYAML>=6.0",
+  "segno>=1.6",
+]
+
+[project.optional-dependencies]
+site = [
+  "markdown-it-py>=3.0",
+  "mdit-py-plugins>=0.4",
+  "Pygments>=2.18",
+  "PyYAML>=6.0",
+]
+pdf = [
+  "pypdf>=4.0",
+  "pypdfium2>=4.30",
+  "Pillow>=10.0",
+]
+voice = [
+  "livekit-agents[elevenlabs,google,images]==1.9.5",
+  "google-genai>=1.0",
+  "httpx>=0.27",
+  "faster-whisper>=1.0",
+  "ddgs>=7.0",
+]
+dev = [
+  "pytest>=8.0",
+  "websockets>=12.0",
+]
+
+[project.scripts]
+kb-setup = "core.skills.setup.install:main"
+kb-harness = "core.harness.server:main"
+kb-tool = "core.harness.kb_cli:main"
+kb-theme = "core.harness.theme_cli:main"
+
+[tool.setuptools.packages.find]
+include = ["core*"]
+exclude = ["tests*", "wiki*", "skills*", "grill_sessions*", "figure_sources*"]

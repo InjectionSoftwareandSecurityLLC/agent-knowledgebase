@@ -1,0 +1,57 @@
+[
+ {
+  "name": "editor: open Files view alone",
+  "eval": "(KBDock.show('kb'), KBDock.isVisible('kb'))",
+  "expect": true
+ },
+ {
+  "name": "editor: go into core",
+  "wait": "[...document.querySelectorAll('#kb-tree .tree-link')].some(b => b.textContent.trim() === 'core')",
+  "timeout": 10
+ },
+ {
+  "eval": "([...document.querySelectorAll('#kb-tree .tree-link')].find(b => b.querySelector('.file-name').textContent.trim() === 'core').click(), true)",
+  "expect": true
+ },
+ {
+  "name": "editor: go into harness",
+  "wait": "[...document.querySelectorAll('#kb-tree .tree-link')].some(b => b.textContent.trim() === 'harness')",
+  "timeout": 10
+ },
+ {
+  "eval": "([...document.querySelectorAll('#kb-tree .tree-link')].find(b => b.querySelector('.file-name').textContent.trim() === 'harness').click(), true)",
+  "expect": true
+ },
+ {
+  "name": "editor: open kb_api.py in the editor",
+  "wait": "[...document.querySelectorAll('#kb-tree .tree-link')].some(b => b.querySelector('.file-name').textContent.trim() === 'kb_api.py')",
+  "timeout": 10
+ },
+ {
+  "eval": "([...document.querySelectorAll('#kb-tree .tree-link')].find(b => b.querySelector('.file-name').textContent.trim() === 'kb_api.py').click(), true)",
+  "expect": true
+ },
+ {
+  "name": "editor: Python syntax is highlighted (keyword and string tokens)",
+  "wait": "!!document.querySelector('.vim-shell.vim-hl-on .vim-hl .hl-k') && !!document.querySelector('.vim-shell.vim-hl-on .vim-hl .hl-s')",
+  "timeout": 10
+ },
+ {
+  "name": "editor: highlight overlay matches the textarea value",
+  "eval": "(document.querySelector('.vim-hl').textContent.replace(/\\s+$/, '') === document.querySelector('.vim-textarea').value.replace(/\\s+$/, ''))",
+  "expect": true
+ },
+ {
+  "name": "editor: typing a prefix opens autocomplete with a keyword match",
+  "eval": "(() => { const ta = document.querySelector('.vim-textarea'); ta.focus(); ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'i', bubbles: true})); ta.value = ta.value + '\\nret'; ta.setSelectionRange(ta.value.length, ta.value.length); ta.dispatchEvent(new InputEvent('input', {inputType: 'insertText', data: 't', bubbles: true})); const items = [...document.querySelectorAll('.vim-ac.open .vim-ac-item')]; return items.length > 0 && items.some(i => i.textContent.includes('return')); })()",
+  "expect": true
+ },
+ {
+  "name": "editor: accepting a completion inserts the full word",
+  "eval": "(() => { const row = [...document.querySelectorAll('.vim-ac.open .vim-ac-item')].find(i => i.textContent.includes('return')); row.click(); const ta = document.querySelector('.vim-textarea'); return ta.value.endsWith('\\nreturn') && !document.querySelector('.vim-ac.open'); })()",
+  "expect": true
+ },
+ {
+  "screenshot": "e01_editor.png"
+ }
+]

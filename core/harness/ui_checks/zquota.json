@@ -1,0 +1,44 @@
+[
+ {
+  "name": "fallback: back to a single Chat pane",
+  "eval": "(KBDock.applyPreset('Chat'), KBDock.isVisible('chat'))",
+  "expect": true
+ },
+ {
+  "name": "fallback: on Claude",
+  "eval": "fetch('/api/sessions/' + KBApp.currentSessionId(), {method: 'PATCH', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': KBApp.csrf()}, body: JSON.stringify({adapter: 'claude', model: ''})}).then(r => r.status)",
+  "expect": 200
+ },
+ {
+  "name": "fallback: code work, then a limit lasting hours",
+  "eval": "(() => { window.__standIns = [...document.querySelectorAll('#chat-messages .msg.assistant:not(.streaming)')].filter(m => m.textContent.includes('STAND-IN DONE: handoff received.')).length; const t = document.getElementById('chat-input'); t.value = 'QUOTA-FAR check'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })()",
+  "expect": true
+ },
+ {
+  "name": "fallback: hands the code job to the zero-retention OpenCode model",
+  "wait": "[...document.querySelectorAll('#chat-messages .msg.assistant:not(.streaming)')].some(m => /Continuing on OpenCode/.test(m.textContent) && /code task/.test(m.textContent))",
+  "timeout": 20
+ },
+ {
+  "name": "fallback: the picker follows the switch",
+  "wait": "document.getElementById('ctrl-adapter').value === 'opencode'",
+  "timeout": 10
+ },
+ {
+  "name": "fallback: the stand-in runs with the handoff (resume loop, up to 30 s)",
+  "wait": "!document.getElementById('inline-live-msg') && [...document.querySelectorAll('#chat-messages .msg.assistant:not(.streaming)')].filter(m => m.textContent.includes('STAND-IN DONE: handoff received.')).length > window.__standIns",
+  "timeout": 50
+ },
+ {
+  "screenshot": "q01_fallback.png"
+ },
+ {
+  "name": "fallback: a manual switch back to Claude clears the stand-in",
+  "eval": "fetch('/api/sessions/' + KBApp.currentSessionId(), {method: 'PATCH', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': KBApp.csrf()}, body: JSON.stringify({adapter: 'claude', model: ''})}).then(r => r.json()).then(j => [j.session.adapter, j.session.backend_session_id, j.session.primary_json])",
+  "expect": [
+   "claude",
+   "",
+   ""
+  ]
+ }
+]

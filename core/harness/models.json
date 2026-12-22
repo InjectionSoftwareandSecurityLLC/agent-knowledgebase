@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "comment": "Data-driven model catalog, quota families, default combos, and list prices. Override any section in ~/.config/kb-harness/models.json.",
+  "auto_skip_substrings": ["colab-deepseek", "orchestrator"],
+  "default_combos": {
+    "knowledge": [
+      {"adapter": "claude", "model": "claude-sonnet-4-6"},
+      {"adapter": "agy", "model": "gemini-2.5-pro"},
+      {"adapter": "gemini", "model": "gemini-2.5-pro"},
+      {"adapter": "pi", "model": "google/gemini-2.5-pro"}
+    ],
+    "code": [
+      {"adapter": "claude", "model": "claude-sonnet-4-6"},
+      {"adapter": "opencode", "model": "opencode/big-pickle"},
+      {"adapter": "agy", "model": "gemini-2.5-pro"},
+      {"adapter": "pi", "model": "google/gemini-2.5-flash"}
+    ],
+    "cheap": [
+      {"adapter": "claude", "model": "claude-haiku-4-5"},
+      {"adapter": "gemini", "model": "gemini-2.5-flash"},
+      {"adapter": "opencode", "model": "opencode/big-pickle"},
+      {"adapter": "pi", "model": "google/gemini-2.5-flash"}
+    ],
+    "general": [
+      {"adapter": "claude", "model": "claude-sonnet-4-6"},
+      {"adapter": "gemini", "model": "gemini-2.5-flash"},
+      {"adapter": "agy", "model": "gemini-2.5-flash"},
+      {"adapter": "opencode", "model": "opencode/big-pickle"}
+    ]
+  },
+  "pricing_per_million_usd": {
+    "claude-opus": {"input": 15.0, "output": 75.0},
+    "claude-sonnet": {"input": 3.0, "output": 15.0},
+    "claude-haiku": {"input": 0.8, "output": 4.0},
+    "gemini-2.5-pro": {"input": 1.25, "output": 10.0},
+    "gemini-2.5-flash": {"input": 0.15, "output": 0.60},
+    "deepseek": {"input": 0.0, "output": 0.0},
+    "opencode/": {"input": 0.0, "output": 0.0}
+  },
+  "local_llm_defaults": [
+    {
+      "id": "deepseek-abliterated-t4",
+      "name": "DeepSeek Abliterated (Free Colab T4 / 8B-9B)",
+      "provider": "colab",
+      "gpu": "T4",
+      "model_id": "deepseek-abliterated",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "default": true
+    },
+    {
+      "id": "deepseek-abliterated-a100",
+      "name": "DeepSeek Abliterated (Colab A100 / Large)",
+      "provider": "colab",
+      "gpu": "A100",
+      "model_id": "deepseek-abliterated-large",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "default": false
+    }
+  ]
+}

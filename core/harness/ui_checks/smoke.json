@@ -1,0 +1,118 @@
+[
+ {
+  "name": "dock is ready",
+  "wait": "window.KBDock && window.KBDock.ready",
+  "timeout": 10
+ },
+ {
+  "name": "chat pane visible on boot",
+  "eval": "KBDock.isVisible('chat')",
+  "expect": true
+ },
+ {
+  "name": "chat input present",
+  "eval": "!!document.getElementById('chat-input')",
+  "expect": true
+ },
+ {
+  "name": "no horizontal overflow",
+  "eval": "document.documentElement.scrollWidth <= window.innerWidth + 1",
+  "expect": true
+ },
+ {
+  "screenshot": "01_boot.png"
+ },
+ {
+  "name": "desktop: IDE preset gives 3 panes",
+  "only": "desktop",
+  "eval": "(KBDock.applyPreset('IDE: Chat | Files / Terminal'), document.querySelectorAll('.dock-pane').length)",
+  "expect": 3
+ },
+ {
+  "name": "desktop: gutters present",
+  "only": "desktop",
+  "eval": "document.querySelectorAll('.dock-gutter').length >= 2",
+  "expect": true
+ },
+ {
+  "name": "desktop: every pane has real size",
+  "only": "desktop",
+  "eval": "[...document.querySelectorAll('.dock-pane')].every(p => p.getBoundingClientRect().width > 150 && p.getBoundingClientRect().height > 120)",
+  "expect": true
+ },
+ {
+  "screenshot": "02_ide.png",
+  "only": "desktop"
+ },
+ {
+  "name": "phone: split is capped at 2 panes",
+  "only": "phone",
+  "eval": "(KBDock.show('chat'), KBDock.show('kb', {split: true}), KBDock.show('terminal', {split: true}), document.querySelectorAll('.dock-pane').length)",
+  "expect": 2
+ },
+ {
+  "name": "phone: panes fit the screen width",
+  "only": "phone",
+  "eval": "[...document.querySelectorAll('.dock-pane')].every(p => p.getBoundingClientRect().right <= window.innerWidth + 1)",
+  "expect": true
+ },
+ {
+  "screenshot": "02_split.png",
+  "only": "phone"
+ },
+ {
+  "name": "terminal view opens",
+  "eval": "(KBDock.show('terminal'), KBDock.isVisible('terminal'))",
+  "expect": true
+ },
+ {
+  "name": "files view opens",
+  "eval": "(KBDock.show('kb'), KBDock.isVisible('kb'))",
+  "expect": true
+ },
+ {
+  "name": "layout survives reload",
+  "eval": "(KBDock.applyPreset('Chat / Terminal'), true)"
+ },
+ {
+  "reload": true
+ },
+ {
+  "name": "reloaded layout kept",
+  "eval": "KBDock.isVisible('chat') && KBDock.isVisible('terminal')",
+  "expect": true
+ },
+ {
+  "name": "voice module loaded",
+  "eval": "!!window.HermesVoice",
+  "expect": true
+ },
+ {
+  "name": "voice speaks only the brief paragraph",
+  "eval": "HermesVoice.spokenBrief('Done, seeker. The voice is fixed.\\n\\n## Details\\n- one\\n- two')",
+  "expect": "Done, seeker. The voice is fixed."
+ },
+ {
+  "name": "voice brief caps at three sentences",
+  "eval": "HermesVoice.spokenBrief('One. Two. Three. Four. Five.')",
+  "expect": "One. Two. Three."
+ },
+ {
+  "name": "voice brief skips a leading heading/code",
+  "eval": "HermesVoice.spokenBrief('# Title\\n\\n```\\nx\\n```\\n\\nAll set.')",
+  "expect": "All set."
+ },
+ {
+  "name": "server voice is Daniel",
+  "eval": "fetch('/api/voice/info', {credentials: 'same-origin'}).then(r => r.json()).then(j => !j.available || /^Daniel/.test(j.voice))",
+  "expect": true
+ },
+ {
+  "name": "back to Chat",
+  "eval": "(KBDock.reset(), document.querySelectorAll('.dock-pane').length)",
+  "expect": 1
+ },
+ {
+  "screenshot": "03_end.png"
+ }
+]

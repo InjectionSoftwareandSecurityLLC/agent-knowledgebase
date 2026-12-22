@@ -1,0 +1,40 @@
+[
+ {
+  "name": "busy: back to a single Chat pane, on Claude",
+  "eval": "(KBDock.applyPreset('Chat'), fetch('/api/sessions/' + KBApp.currentSessionId(), {method: 'PATCH', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': KBApp.csrf()}, body: JSON.stringify({adapter: 'claude', model: ''})}).then(r => r.status))",
+  "expect": 200
+ },
+ {
+  "name": "busy: provider overloaded once (529)",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'BUSY-ONCE check'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })()",
+  "expect": true
+ },
+ {
+  "name": "busy: the retry answers, with no raw error block",
+  "wait": "(() => { const m = [...document.querySelectorAll('#chat-messages .msg')].pop(); return !document.getElementById('inline-live-msg') && !!m && m.classList.contains('assistant') && !m.classList.contains('streaming') && m.textContent.includes('BUSY RECOVERED') && !m.textContent.includes('Error:'); })()",
+  "timeout": 25
+ },
+ {
+  "name": "busy: provider overloaded on every try",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'BUSY-ALWAYS check'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })()",
+  "expect": true
+ },
+ {
+  "name": "busy: after the retries, a short cooldown and auto-resume (not the quota wording)",
+  "wait": "(() => { const m = [...document.querySelectorAll('#chat-messages .msg')].pop(); return !document.getElementById('inline-live-msg') && !!m && m.classList.contains('assistant') && !m.classList.contains('streaming') && /Provider busy/.test(m.textContent) && /Auto-resume scheduled/.test(m.textContent) && /trying again in 5 min/.test(m.textContent) && !m.textContent.includes('Error:'); })()",
+  "timeout": 30
+ },
+ {
+  "screenshot": "b01_busy.png"
+ },
+ {
+  "name": "busy: the quota report marks Claude busy (overload, not a quota limit)",
+  "eval": "fetch('/api/quota', {credentials: 'same-origin'}).then(r => r.json()).then(j => { const q = (j.quotas || j).claude || {}; const v = Object.values(q.model_quota || {}); return v.some(m => m.status === 'busy') && !v.some(m => m.status === 'busy' && /quota|usage limit/i.test(m.reason || '')); })",
+  "expect": true
+ },
+ {
+  "name": "busy: cancel the scheduled resume",
+  "eval": "fetch('/api/sessions/' + KBApp.currentSessionId() + '/auto-resume', {method: 'DELETE', credentials: 'same-origin', headers: {'X-CSRF-Token': KBApp.csrf()}}).then(r => r.ok)",
+  "expect": true
+ }
+]

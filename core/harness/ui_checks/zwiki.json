@@ -1,0 +1,12 @@
+[
+  {"name": "wiki job: open Settings and verify Background Jobs card renders", "eval": "(KBDock.show('settings'), true)", "expect": true},
+  {"wait": "!!document.getElementById('settings-jobs-card') && !!document.getElementById('wiki-job-start')", "timeout": 6},
+  {"name": "wiki job: card and controls stay within phone viewport width", "only": "phone", "eval": "(() => { const W = document.documentElement.clientWidth; return [...document.querySelectorAll('#settings-jobs-card, #settings-jobs-card input, #settings-jobs-card .btn')].filter(e => e.offsetParent).every(e => e.getBoundingClientRect().right <= W + 1); })()", "expect": true},
+  {"name": "wiki job: status endpoint responds", "eval": "fetch('/api/system/wiki', {credentials: 'same-origin'}).then(r => r.json()).then(d => d.ok === true && typeof d.port === 'number')", "expect": true},
+  {"name": "wiki job: start KB wiki server on spare port 18923 from Settings UI (zero tokens)", "eval": "(() => { const p = document.getElementById('wiki-job-port'); p.value = '18923'; p.dispatchEvent(new Event('input')); document.getElementById('wiki-job-start').click(); return true; })()", "expect": true},
+  {"wait": "/RUNNING\\s*·\\s*:18923/.test(document.getElementById('wiki-job-pill')?.textContent || '') && !document.getElementById('wiki-job-links')?.classList.contains('hidden')", "timeout": 10},
+  {"screenshot": "wiki01_running.png"},
+  {"name": "wiki job: stop KB wiki server from Settings UI", "eval": "(document.getElementById('wiki-job-stop').click(), true)", "expect": true},
+  {"wait": "(document.getElementById('wiki-job-pill')?.textContent || '').trim() === 'STOPPED'", "timeout": 8},
+  {"name": "wiki job: restore default port 8000 in config", "eval": "fetch('/api/system/wiki/config', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': KBApp.csrf()}, body: JSON.stringify({port: 8000, autostart: false})}).then(r => r.ok)", "expect": true}
+]

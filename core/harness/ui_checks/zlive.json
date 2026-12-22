@@ -1,0 +1,230 @@
+[
+ {
+  "name": "live: open the Voice view",
+  "eval": "(KBDock.show('voice'), KBDock.isVisible('voice'))",
+  "expect": true
+ },
+ {
+  "name": "live: the KB Assistant card mounts first in the Voice cards; the engine switch sits on the orb panel",
+  "wait": "!!document.querySelector('#tab-voice .vp-cards > #lv-card.vp-card .lv-cycler') && !!document.querySelector('#tab-voice .vp-actions .vp-engine-slot .lv-swap-btn')",
+  "timeout": 10
+ },
+ {
+  "name": "live: status names the default engine and each engine's readiness, no secret values",
+  "eval": "KBApp.api('/api/livekit/status').then(s => s.engine === 'local' && Array.isArray(s.engines.local.problems) && Array.isArray(s.engines.cloud.problems) && typeof s.engines.cloud.ready === 'boolean' && typeof s.active === 'boolean' && !JSON.stringify(s).includes('api_secret') && !JSON.stringify(s).includes('sk_'))",
+  "expect": true
+ },
+ {
+  "name": "live: ONE talk button (the orb's) and no engine radio cards",
+  "eval": "document.querySelectorAll('#tab-voice .vp-talk').length === 1 && !document.querySelector('#lv-card .lv-call') && !document.querySelector('.lv-engines')",
+  "expect": true
+ },
+ {
+  "name": "live: the switch starts on the default (Local), named by its integrations, marked default",
+  "eval": "(() => { const sl = document.querySelector('#tab-voice .vp-engine-slot'); return sl.querySelector('.lv-swap-btn').dataset.on + ' | ' + sl.querySelector('.lv-swap-parts').textContent + ' | ' + !!sl.querySelector('.lv-default'); })()",
+  "expect": "local | macOS voice · Whisper · this Mac | true"
+ },
+ {
+  "name": "live: one tap swaps to Cloud at once (no server restart), Make default appears",
+  "eval": "(document.querySelector('#tab-voice .lv-swap-btn').click(), [HermesLive.engine(), document.querySelector('#tab-voice .lv-swap-btn').dataset.on, !!document.querySelector('#tab-voice .lv-make-default'), document.querySelector('#lv-card .lv-head-engine').textContent].join(' '))",
+  "expect": "cloud cloud true CLOUD VOICE"
+ },
+ {
+  "name": "live: the General questions switch shows on Cloud",
+  "eval": "!!document.querySelector('#lv-card .lv-general')",
+  "expect": true
+ },
+ {
+  "name": "live: Make default saves the current engine on the server",
+  "eval": "(async () => { const orig = KBApp.api; let sent = null; KBApp.api = (url, o) => { if (url === '/api/livekit/settings') { sent = JSON.parse(o.body); return orig('/api/livekit/status').then(s => Object.assign(s, { engine: sent.engine })); } return orig(url, o); }; document.querySelector('#tab-voice .lv-make-default').click(); for (let i = 0; i < 30 && !document.querySelector('#tab-voice .lv-default'); i++) await new Promise(r => setTimeout(r, 100)); KBApp.api = orig; return JSON.stringify(sent) + ' ' + !!document.querySelector('#tab-voice .lv-default'); })()",
+  "expect": "{\"engine\":\"cloud\"} true"
+ },
+ {
+  "name": "live: Alt+E swaps back to Local (General scope switch stays available when Gemini is configured)",
+  "eval": "(window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', key: 'e', altKey: true, bubbles: true })), HermesLive.engine() + ' ' + document.querySelector('#lv-card .lv-head-engine').textContent)",
+  "expect": "local LOCAL VOICE"
+ },
+ {
+  "name": "live: put the default back (this browser follows it again)",
+  "eval": "(localStorage.removeItem('kb.live.engine'), HermesLive.refresh().then(() => HermesLive.engine()))",
+  "expect": "local"
+ },
+ {
+  "name": "live: the camera can preview before a call (stable element outside the re-rendered part)",
+  "eval": "(() => { const w = document.querySelector('#lv-card > .lv-cam-wrap'); return !!w && w.classList.contains('hidden') && !!w.querySelector('video.lv-preview'); })()",
+  "expect": true
+ },
+ {
+  "name": "live: spoken commands are explained on the card",
+  "eval": "document.querySelector('#lv-card .lv-keys').textContent.includes('next chat') && document.querySelector('#lv-card .lv-keys').textContent.includes('Alt+E')",
+  "expect": true
+ },
+ {
+  "name": "live: two chats to cycle through",
+  "eval": "(async () => { await KBApp.createSession({ title: 'Live A' }); await KBApp.createSession({ title: 'Live B' }); return KBApp.sessions().length >= 2; })()",
+  "expect": true
+ },
+ {
+  "name": "live: the cycler follows the chat just opened (the newest, Live B)",
+  "wait": "(() => { const t = document.querySelector('#lv-card .lv-chat-title'); return !!t && t.textContent.trim() === 'Live B'; })()",
+  "timeout": 5
+ },
+ {
+  "name": "live: previous steps back to New chat",
+  "eval": "(document.querySelector('#lv-card .lv-prev').click(), document.querySelector('#lv-card .lv-chat').classList.contains('is-new') && document.querySelector('#lv-card .lv-prev').disabled)",
+  "expect": true
+ },
+ {
+  "name": "live: Alt+] moves on to the next chat (the newest)",
+  "eval": "(KBDock.show('voice'), window.dispatchEvent(new KeyboardEvent('keydown', { code: 'BracketRight', key: ']', altKey: true, bubbles: true })), document.querySelector('#lv-card .lv-chat-title').textContent.trim())",
+  "expect": "Live B"
+ },
+ {
+  "name": "live: a dot jumps back to New chat",
+  "eval": "(document.querySelector('#lv-card .lv-dot.new').click(), document.querySelector('#lv-card .lv-chat').classList.contains('is-new'))",
+  "expect": true
+ },
+ {
+  "name": "live: the chat order is by creation, not activity (a busy chat doesn't jump the arrows)",
+  "eval": "(() => { const orig = KBApp.sessions; const list = orig(); KBApp.sessions = () => list.slice().reverse(); document.dispatchEvent(new CustomEvent('kb:sessions')); document.querySelector('#lv-card .lv-next').click(); const t = document.querySelector('#lv-card .lv-chat-title').textContent.trim(); KBApp.sessions = orig; document.dispatchEvent(new CustomEvent('kb:sessions')); document.querySelector('#lv-card .lv-dot.new').click(); return t; })()",
+  "expect": "Live B"
+ },
+ {
+  "name": "live: the wake word talks to the chat open on screen",
+  "eval": "(async () => { const a = KBApp.sessions().find(s => s.title === 'Live A'); await KBApp.openChat(a.id); return KBApp.isViewVisible('chat') && HermesLive.focusedChat() === a.id; })()",
+  "expect": true
+ },
+ {
+  "name": "live: ...but not in General mode (Gemini answers, no chat)",
+  "eval": "(async () => { const orig = KBApp.api; const st = await orig('/api/livekit/status'); KBApp.api = (url, o) => url === '/api/livekit/status' ? Promise.resolve({ ...st, general: true, general_ready: true }) : orig(url, o); localStorage.setItem('kb.live.engine', 'cloud'); await HermesLive.refresh(); const r = HermesLive.focusedChat(); KBApp.api = orig; localStorage.removeItem('kb.live.engine'); await HermesLive.refresh(); return r; })()",
+  "expect": ""
+ },
+ {
+  "name": "live: ...and with no chat on screen the picker decides",
+  "eval": "(async () => { KBDock.show('voice'); KBDock.hide('chat'); await new Promise(r => setTimeout(r, 100)); const r = KBApp.isViewVisible('chat') ? 'chat still shown' : HermesLive.focusedChat(); KBDock.show('chat'); KBDock.show('voice'); return r; })()",
+  "expect": ""
+ },
+ {
+  "name": "live: the orb's halo stays still while listening (the user's voice is on the MIC meter)",
+  "eval": "(async () => { const o = document.querySelector('#tab-voice .vp-orb'); o.dataset.state = 'listening'; await new Promise(r => setTimeout(r, 300)); return HermesVoice._state().halo; })()",
+  "expect": 0.05
+ },
+ {
+  "name": "live: the orb's halo moves while KB Assistant speaks",
+  "eval": "(async () => { const o = document.querySelector('#tab-voice .vp-orb'); o.dataset.state = 'speaking'; await new Promise(r => setTimeout(r, 300)); const h = HermesVoice._state().halo; o.dataset.state = 'idle'; return h > 0.05; })()",
+  "expect": true
+ },
+ {
+  "name": "timers: set_timer keeps a timer in the page (survives the call hanging up)",
+  "eval": "(localStorage.removeItem('kb.timers'), [HermesLive._timerControl({ op: 'set', seconds: 2, label: 'tea' }).text.startsWith('“tea” in 2 s'), JSON.parse(localStorage.getItem('kb.timers')).length].join(' '))",
+  "expect": "true 1"
+ },
+ {
+  "name": "timers: list names it with the time left",
+  "eval": "HermesLive._timerControl({ op: 'list' }).text.includes('“tea”: ')",
+  "expect": true
+ },
+ {
+  "name": "timers: when due, it's announced once and removed",
+  "wait": "[...document.querySelectorAll('#toast-stack .toast')].some(t => t.textContent.includes('Reminder: tea.')) && JSON.parse(localStorage.getItem('kb.timers') || '[]').length === 0",
+  "timeout": 6000
+ },
+ {
+  "name": "timers: cancel by part of the label; then none run",
+  "eval": "(HermesLive._timerControl({ op: 'set', seconds: 600, label: 'pasta' }), [HermesLive._timerControl({ op: 'cancel', label: 'past' }).text, HermesLive._timerControl({ op: 'list' }).text].join(' | '))",
+  "expect": "Cancelled “pasta”. | No timers are running."
+ },
+ {
+  "name": "live: the General row shows today's Gemini requests (General only uses Gemini)",
+  "eval": "(async () => { const orig = KBApp.api; const st = await orig('/api/livekit/status'); KBApp.api = (url, o) => url === '/api/livekit/status' ? Promise.resolve({ ...st, general_ready: true, gemini_today: { day: '2026-12-18', total: 7, models: { 'gemini-3.8-flash': { requests: 5, limit: 20, used_up: true }, 'gemini-3.5-flash-lite': { requests: 2 } } } }) : orig(url, o); localStorage.setItem('kb.live.engine', 'cloud'); await HermesLive.refresh(); const el = document.querySelector('#lv-card .lv-gemini-today'); const t = el ? el.textContent : ''; KBApp.api = orig; localStorage.removeItem('kb.live.engine'); await HermesLive.refresh(); return t; })()",
+  "expect": "Gemini today: 7 requests · 3.8-flash 5/20 (used up) · 3.5-flash-lite 2 · resets at midnight Pacific"
+ },
+ {
+  "name": "live: the Voice view's Talk button and Alt+M go to the same call (HermesLive)",
+  "eval": "typeof HermesLive.toggle === 'function' && typeof HermesVoice.prefs === 'function' && HermesVoice.prefs().ack === true",
+  "expect": true
+ },
+ {
+  "name": "live: no floating live bar without a call",
+  "eval": "document.getElementById('lv-bar').classList.contains('hidden')",
+  "expect": true
+ },
+ {
+  "name": "live: in Chat the call bar docks above the composer, never over the messages",
+  "eval": "(async () => { KBDock.applyPreset('Chat'); await new Promise(r => setTimeout(r, 80)); HermesLive._connecting(true); await new Promise(r => setTimeout(r, 40)); const b = document.getElementById('lv-bar'), cs = getComputedStyle(b), f = document.getElementById('chat-form'), br = b.getBoundingClientRect(), fr = f.getBoundingClientRect(); const ok = !b.classList.contains('hidden') && b.classList.contains('docked') && b.parentElement.classList.contains('composer-dock') && b.parentElement.contains(f) && br.bottom <= fr.top + 1 && br.left >= fr.left - 1 && br.right <= fr.right + 1 && cs.position === 'relative'; HermesLive._connecting(false); return ok; })()",
+  "expect": true
+ },
+ {
+  "name": "live: out of Chat the call bar floats again (not left in the composer dock)",
+  "eval": "(async () => { KBDock.applyPreset(innerWidth < 820 ? 'Files / Terminal' : 'Files | Terminal'); await new Promise(r => setTimeout(r, 80)); HermesLive._connecting(true); await new Promise(r => setTimeout(r, 40)); const b = document.getElementById('lv-bar'), cs = getComputedStyle(b); const ok = !b.classList.contains('hidden') && !b.classList.contains('docked') && b.parentElement === document.body && cs.position === 'fixed'; HermesLive._connecting(false); KBDock.applyPreset('Chat'); return ok; })()",
+  "expect": true
+ },
+ {
+  "name": "live: the General setting saves without starting anything",
+  "eval": "KBApp.api('/api/livekit/settings', { method: 'POST', body: JSON.stringify({ general: true }) }).then(s => s.general === true && s.engine === 'local' && !s.starting)",
+  "expect": true
+ },
+ {
+  "name": "live: the General setting off again",
+  "eval": "KBApp.api('/api/livekit/settings', { method: 'POST', body: JSON.stringify({ general: false }) }).then(s => s.general)",
+  "expect": false
+ },
+ {
+  "name": "launch: the + New options open the launcher",
+  "eval": "(document.getElementById('new-chat-opts-btn').click(), !!document.querySelector('#lv-launch .lv-l-model'))",
+  "expect": true
+ },
+ {
+  "name": "launch: pick a model and Auto start mode, save as default, start",
+  "eval": "(async () => { const p = document.getElementById('lv-launch'); const sel = p.querySelector('.lv-l-model'); const opt = [...sel.options].find(o => o.value.startsWith('claude::')); sel.value = opt.value; p.querySelector('[data-mode=auto]').click(); p.querySelector('.lv-l-def').checked = true; p.querySelector('.lv-l-go').click(); return true; })()",
+  "expect": true
+ },
+ {
+  "name": "launch: the new chat started in auto mode on claude",
+  "wait": "(() => { const s = KBApp.sessions()[0]; return !!s && s.mode === 'auto' && s.adapter === 'claude' && !document.getElementById('lv-launch'); })()",
+  "timeout": 8
+ },
+ {
+  "name": "launch: the default was saved",
+  "eval": "KBApp.api('/api/settings/launch').then(d => d.launch.mode + '/' + d.launch.adapter)",
+  "expect": "auto/claude"
+ },
+ {
+  "name": "launch: plain + New now uses the saved default",
+  "eval": "(async () => { const n = KBApp.sessions().length; document.getElementById('new-chat-btn').click(); for (let i = 0; i < 40 && KBApp.sessions().length === n; i++) await new Promise(r => setTimeout(r, 100)); return KBApp.sessions()[0].mode; })()",
+  "expect": "auto"
+ },
+ {
+  "name": "launch: the cycler's New chat shows the default",
+  "eval": "(KBDock.show('voice'), document.querySelector('#lv-card .lv-dot.new').click(), document.querySelector('#lv-card .lv-chat.is-new .lv-chat-sub').textContent.includes('Auto'))",
+  "expect": true
+ },
+ {
+  "name": "launch: reset the default to edit",
+  "eval": "KBApp.api('/api/settings/launch', { method: 'POST', body: JSON.stringify({ adapter: 'auto', model: 'auto', mode: 'edit' }) }).then(d => (KBApp.setLaunchDefaults(d.launch), d.launch.mode))",
+  "expect": "edit"
+ },
+ {
+  "name": "live history: a saved conversation (from earlier calls) shows on the card after a reload",
+  "eval": "(async () => { KBDock.show('voice'); window.__api0 = KBApp.api; KBApp.api = (url, o) => (url === '/api/livekit/history' && !(o && o.method)) ? Promise.resolve({ exchanges: [{id:'a',route:'general',you:'how tall is the eiffel tower',hermes:'About 330 metres.'},{id:'b',route:'chat',you:'run the tests',hermes:'All 20 pass.'}] }) : __api0(url, o); await HermesLive._loadHistory(); const box = document.querySelector('#lv-card .lv-transcript'); return [box.classList.contains('hidden'), box.querySelectorAll('.lv-line.past').length, !!box.querySelector('.lv-line.you .muted'), document.querySelector('#lv-card .lv-transcript-foot').classList.contains('hidden')].join(','); })()",
+  "expect": "false,4,true,false"
+ },
+ {
+  "name": "live history: Clear forgets it on the server and empties the card",
+  "eval": "(async () => { KBApp.api = __api0; window.__confirm0 = window.confirm; window.confirm = () => true; document.querySelector('#lv-card .lv-clear').click(); await new Promise(r => setTimeout(r, 600)); window.confirm = __confirm0; const s = await KBApp.api('/api/livekit/history'); return [s.exchanges.length, HermesLive._past().length, document.querySelector('#lv-card .lv-transcript').classList.contains('hidden'), document.querySelector('#lv-card .lv-transcript-foot').classList.contains('hidden')].join(','); })()",
+  "expect": "0,0,true,true"
+ },
+ {
+  "name": "live greeting: multi-greeting list lives in lower voice settings card and toggles cleanly",
+  "eval": "(async () => { KBDock.show('voice'); await HermesLive.refresh(); const waitIdle = async () => { for (let i = 0; i < 120; i++) { const b = document.querySelector('#lv-greeting-slot .lv-greet-toggle'); if (b && !b.disabled) return b; await new Promise(r => setTimeout(r, 150)); } return null; }; const tog = await waitIdle(); const inp = document.querySelector('#lv-greeting-slot .lv-greet-input'); if (!tog || !inp || document.querySelector('#lv-card .lv-greet-input')) return 'bad-place'; inp.value = 'Listening now.'; inp.dispatchEvent(new Event('input')); document.querySelector('#lv-greeting-slot .lv-greet-add').click(); await new Promise(r => setTimeout(r, 100)); await waitIdle(); const s1 = await KBApp.api('/api/livekit/status'); document.querySelector('#lv-greeting-slot .lv-greet-toggle').click(); await new Promise(r => setTimeout(r, 100)); await waitIdle(); const s2 = await KBApp.api('/api/livekit/status'); await KBApp.api('/api/livekit/settings', { method: 'POST', body: JSON.stringify({ greeting_enabled: true, greetings: ['KB Assistant here.'] }) }); await HermesLive.refresh(); return [s1.greetings.includes('Listening now.'), s1.greetings.length >= 2, s2.greeting_enabled].join('|'); })()",
+  "expect": "true|true|false"
+ },
+ {
+  "name": "live cards: rich screen card renders category badge, KV grid, CVE/IP pills, and link cards",
+  "eval": "(async () => { localStorage.removeItem('kb.voice.cards.v1'); HermesLive._addCard({ title: 'OSINT Lookup: example.com', body: 'IP: 93.184.216.34\\nCVE: CVE-2024-3094\\n- Clean TLS certificate', links: [{ label: 'NVD Advisory', url: 'https://nvd.nist.gov/vuln/detail/CVE-2024-3094' }] }); await new Promise(r => setTimeout(r, 60)); const d = document.querySelector('#lv-card .lv-drop'); const ok = !!d && d.classList.contains('kind-osint') && !!d.querySelector('.lv-drop-kv') && !!d.querySelector('.lv-pill-cve') && !!d.querySelector('.lv-pill-ip') && !!d.querySelector('.lv-link-card'); document.querySelector('#lv-card .lv-drops-clear').click(); return ok; })()",
+  "expect": true
+ },
+ {
+  "screenshot": "live_card.png"
+ }
+]

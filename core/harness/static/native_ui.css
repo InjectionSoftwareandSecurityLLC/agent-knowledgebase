@@ -1,0 +1,2424 @@
+/* KB// Native 1:1 Mobile UI/UX & Categorized Settings (Desktop + Mobile)
+ * Loaded after app.css, theme.css, and live.css via server.py.
+ * Desktop views remain untouched except for the Settings master-detail redesign. */
+
+/* ==========================================================================
+   1. SETTINGS MASTER-DETAIL REDESIGN (DESKTOP + MOBILE)
+   ========================================================================== */
+#tab-settings {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+#tab-settings.s-enhanced.active {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.s-shell {
+  display: grid;
+  grid-template-columns: 256px minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  box-sizing: border-box;
+}
+
+/* Desktop left category sidebar */
+.s-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 14px 20px 16px;
+  border-right: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  background: color-mix(in srgb, var(--surface) 42%, transparent);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.s-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.s-sidebar-head .settings-active-theme {
+  padding: 4px 10px;
+  font-size: 11px;
+  gap: 6px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.s-sidebar-title {
+  margin: 0;
+  font: 600 18px/1.15 var(--font-head, var(--font-body));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.s-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.s-search-ico {
+  position: absolute;
+  left: 11px;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.s-search {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px 0 33px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 85%, transparent);
+  color: var(--text);
+  font: 13px var(--font-body);
+  box-sizing: border-box;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.s-search:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.s-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.s-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 11px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-soft);
+  text-align: left;
+  cursor: pointer;
+  font: 500 13.5px/1.25 var(--font-body);
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.s-nav-item:hover {
+  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+  color: var(--text);
+}
+
+.s-nav-item.active {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  color: var(--text);
+}
+
+.s-nav-ico {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--surface-3, var(--surface-2)) 85%, transparent);
+  color: var(--muted);
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.s-nav-item.active .s-nav-ico {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent-text);
+}
+
+.s-nav-ico svg {
+  width: 16px;
+  height: 16px;
+}
+
+.s-nav-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.s-nav-text strong {
+  font: 600 13.5px/1.2 var(--font-body);
+  color: inherit;
+}
+
+.s-nav-text small {
+  display: none;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.s-nav-chev {
+  display: none;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  flex: none;
+}
+
+.s-sidebar-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.s-sidebar-foot .settings-active-theme {
+  width: 100%;
+  justify-content: flex-start;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.s-mobile-signout {
+  display: none;
+}
+
+/* Right content pane */
+.s-content {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 22px 28px 44px;
+  container-type: inline-size;
+  container-name: settings-pane;
+}
+
+.s-content-inner {
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.s-cat-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+}
+
+.s-cat-head h2 {
+  margin: 0;
+  font: 600 20px/1.2 var(--font-head, var(--font-body));
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+
+/* Prevent theme.css's outer @container pane (min-width: 860px) from squishing
+   the Appearance card into 2 columns inside the narrower .s-content column. */
+#tab-settings.s-enhanced .settings-appearance {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@container settings-pane (min-width: 720px) {
+  #tab-settings.s-enhanced .settings-appearance {
+    display: grid;
+    column-gap: 24px;
+    row-gap: 4px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    grid-template-areas:
+      "head head"
+      "intro intro"
+      "cur pal"
+      "toggle custom"
+      "status status";
+    align-items: start;
+  }
+}
+
+.s-cat-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.s-cat-back {
+  display: none;
+}
+
+/* Hide legacy intro/section dividers when enhanced shell is active */
+#tab-settings.s-enhanced .settings-intro,
+#tab-settings.s-enhanced .settings-section-label {
+  display: none;
+}
+
+#tab-settings.s-enhanced .panel-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0;
+  margin: 0;
+  max-width: none;
+}
+
+/* Category filtering */
+#tab-settings.s-enhanced .panel-grid > .card.s-cat-hidden,
+#tab-settings.s-enhanced .panel-grid > .kb-p5-card.s-cat-hidden {
+  display: none !important;
+}
+
+/* Cleaner card polish inside Settings */
+#tab-settings.s-enhanced .card,
+#tab-settings.s-enhanced .kb-p5-card {
+  margin: 0;
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface) 95%, var(--accent) 5%),
+    var(--surface)
+  );
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2);
+}
+
+#tab-settings.s-enhanced .card-head,
+#tab-settings.s-enhanced .kb-p5-hdr {
+  margin-bottom: 10px;
+  align-items: center;
+}
+
+#tab-settings.s-enhanced .card-head h2,
+#tab-settings.s-enhanced .kb-p5-hdr h3 {
+  margin: 0;
+  font: 600 15.5px/1.25 var(--font-ui, var(--font-body));
+  letter-spacing: 0.005em;
+  color: var(--text);
+  text-transform: none;
+}
+
+#tab-settings.s-enhanced .card > p.muted {
+  font-size: 13px;
+  line-height: 1.48;
+  margin: 0 0 12px;
+}
+
+#tab-settings.s-enhanced .check-row {
+  padding: 11px 13px;
+  margin: 8px 0;
+  border-radius: 12px;
+  gap: 12px;
+  line-height: 1.45;
+  font-size: 13.5px;
+}
+
+#tab-settings.s-enhanced .s-empty-search {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13.5px;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+}
+
+/* Compact desktop panes (e.g. split pane) — desktop only so it never overrides mobile */
+@media (min-width: 821px) {
+  @container pane (max-width: 720px) {
+    .s-shell {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .s-sidebar {
+      border-right: 0;
+      border-bottom: 1px solid var(--border);
+      padding: 12px 14px;
+      gap: 10px;
+      overflow: visible;
+    }
+    .s-nav {
+      flex-direction: row;
+      overflow-x: auto;
+      scrollbar-width: none;
+      gap: 6px;
+      padding-bottom: 2px;
+    }
+    .s-nav::-webkit-scrollbar { display: none; }
+    .s-nav-item {
+      width: auto;
+      flex: none;
+      padding: 7px 11px;
+    }
+    .s-nav-ico { width: 22px; height: 22px; border-radius: 6px; }
+    .s-nav-ico svg { width: 13px; height: 13px; }
+    .s-sidebar-foot { display: none; }
+    .s-content { padding: 14px 14px 28px; }
+  }
+}
+
+/* ==========================================================================
+   2. TERMINAL DESKTOP ACCESSORY BAR POLISH
+   ========================================================================== */
+.term-keys-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+.term-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.term-prompt-sigil {
+  color: var(--accent-text);
+  font: 700 12px var(--font-mono);
+}
+.term-send-btn {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(var(--accent-rgb), 0.45);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+  color: var(--accent-text);
+  font: 700 13px/1 var(--font-mono);
+  cursor: pointer;
+}
+.term-send-btn:hover {
+  background: var(--accent);
+  color: var(--on-accent, #04131a);
+}
+
+/* ==========================================================================
+   2B. COMMAND CENTER REDESIGN (DESKTOP + MOBILE)
+   ========================================================================== */
+#tab-ops.ops-view {
+  padding: 0;
+  background: var(--bg);
+}
+#tab-ops .ops {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 24px 36px;
+  max-width: 1180px;
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+#tab-ops .ops-head {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+#tab-ops .ops-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+#tab-ops .ops-head h2 {
+  margin: 0;
+  font: 600 22px/1.15 var(--font-ui, var(--font-body));
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+#tab-ops .ops-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font: 500 12.5px/1 var(--font-body);
+  letter-spacing: 0;
+  text-transform: none;
+}
+#tab-ops .ops-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#tab-ops .ops-stat b {
+  font: 700 13px/1 var(--font-mono);
+  color: var(--text);
+}
+#tab-ops .ops-stat.active {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--text-soft);
+}
+#tab-ops .ops-stat.active b {
+  color: var(--accent-text);
+}
+#tab-ops .ops-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-soft);
+  font: 500 12.5px/1 var(--font-body);
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+#tab-ops .ops-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-2));
+}
+#tab-ops .ops-btn.danger {
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.08);
+  color: #fca5a5;
+}
+#tab-ops .ops-btn.danger:hover {
+  border-color: var(--err);
+  background: rgba(248, 113, 113, 0.18);
+  color: #ffffff;
+}
+#tab-ops .ops-card {
+  border-radius: 16px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 95%, var(--accent) 5%), var(--surface));
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.24);
+}
+#tab-ops .ops-card::before,
+#tab-ops .ops-card::after {
+  display: none;
+}
+#tab-ops .ops-card-title b {
+  font: 600 15.5px/1.25 var(--font-body);
+  color: var(--text);
+}
+#tab-ops .ops-chip {
+  font: 500 11.5px/1 var(--font-mono);
+  letter-spacing: 0;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-2));
+  color: var(--accent-text);
+}
+#tab-ops .ops-chip.dim {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+#tab-ops .ops-chip.warn {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.1);
+  color: var(--warn);
+}
+#tab-ops .ops-meta {
+  font: 12px/1.2 var(--font-mono);
+  letter-spacing: 0;
+  text-transform: none;
+  gap: 6px 12px;
+  margin: 8px 0 10px;
+}
+#tab-ops .ops-where dt,
+#tab-ops .ops-k {
+  font: 600 11px/1.3 var(--font-mono);
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+#tab-ops .ops-now {
+  border-radius: 11px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-2));
+  font: 12.5px/1.45 var(--font-mono);
+}
+#tab-ops .ops-run {
+  border-radius: 8px;
+}
+#tab-ops .ops-sec {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--surface-2) 65%, transparent);
+}
+#tab-ops .ops-sec > summary {
+  font: 600 12.5px/1.2 var(--font-body);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 9px 12px;
+  color: var(--text-soft);
+}
+#tab-ops .ops-count {
+  font: 600 11.5px/1 var(--font-mono);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+#tab-ops .ops-empty {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+  padding: 40px 20px;
+  border-radius: 16px;
+  border: 1px dashed color-mix(in srgb, var(--border-strong, var(--border)) 85%, transparent);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+#tab-ops .ops-empty-glyph {
+  font-size: 28px;
+  line-height: 1;
+  color: var(--accent-text);
+  opacity: 0.85;
+  margin-bottom: 2px;
+}
+#tab-ops .ops-empty-title {
+  font: 600 15.5px/1.2 var(--font-body);
+  color: var(--text);
+}
+#tab-ops .ops-empty .ops-dim {
+  font-size: 13px;
+  max-width: 38ch;
+  line-height: 1.45;
+  white-space: normal !important;
+}
+#tab-ops .ops-other {
+  border-radius: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+#tab-ops .ops-other h3 {
+  margin: 0 0 8px;
+  font: 600 13.5px/1.2 var(--font-body);
+  letter-spacing: 0;
+  color: var(--text);
+}
+
+/* ==========================================================================
+   3. NATIVE 1:1 MOBILE APP SHELL (<= 820px)
+   ========================================================================== */
+.m-nav {
+  display: none;
+}
+
+@media (max-width: 820px) {
+  /* Remove website chrome: global topbar & global hamburger */
+  .topbar {
+    display: none !important;
+  }
+
+  /* Native per-screen navigation bar (44px iOS UINavigationBar height) */
+  .m-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex: none;
+    min-height: calc(44px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 8px 0;
+    background: rgba(8, 12, 22, 0.92);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(148, 178, 220, 0.14);
+    box-sizing: border-box;
+    z-index: 12;
+  }
+
+  .m-nav-left,
+  .m-nav-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+    min-width: 44px;
+  }
+
+  .m-nav-right {
+    justify-content: flex-end;
+  }
+
+  .m-nav-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font: 600 17px/1.15 var(--font-ui, var(--font-body));
+    letter-spacing: -0.01em;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .m-nav-title.m-nav-title-lg {
+    font-size: 20px;
+    padding-left: 4px;
+  }
+
+  .m-nav-center {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    background: transparent;
+    border: 0;
+    padding: 4px 6px;
+    border-radius: 10px;
+    color: var(--text);
+    cursor: pointer;
+    text-align: center;
+  }
+
+  .m-nav-center:active {
+    background: rgba(148, 178, 220, 0.1);
+  }
+
+  .m-nav-center-title {
+    max-width: 100%;
+    font: 600 15px/1.15 var(--font-ui, var(--font-body));
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .m-nav-center-sub {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    font: 11.5px/1.1 var(--font-body);
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .m-nav-center-sub .q-dot {
+    width: 6px;
+    height: 6px;
+    flex: none;
+  }
+
+  .m-nav-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 38px;
+    padding: 0 8px 0 4px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--accent-text);
+    font: 500 15px/1 var(--font-body);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .m-nav-back:active {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+
+  .m-nav-back svg {
+    width: 20px;
+    height: 20px;
+    flex: none;
+  }
+
+  .m-nav-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--accent-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    flex: none;
+  }
+
+  .m-nav-icon:active {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+
+  .m-nav-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .m-nav-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-soft);
+    font: 500 12px/1 var(--font-body);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  /* Revertible detail-screen bottom tab bar hide (controlled by body.mobile-hide-tabs-detail) */
+  body.mobile-hide-tabs-detail.mobile-detail-open .mobile-tabs {
+    display: none !important;
+  }
+
+  /* Native tab bar polish (compact 50px iOS UITabBar height) */
+  .mobile-tabs {
+    min-height: calc(50px + env(safe-area-inset-bottom));
+    background: rgba(8, 12, 22, 0.94);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-top: 1px solid rgba(148, 178, 220, 0.14);
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.28);
+  }
+
+  .mobile-tabs .tab {
+    min-height: 48px;
+    padding: 3px 2px 2px;
+    gap: 1px;
+  }
+
+  .mobile-tabs .tab svg {
+    width: 38px;
+    height: 24px;
+    padding: 3px 9px;
+  }
+
+  .mobile-tabs .tab:active svg {
+    transform: scale(0.92);
+  }
+
+  /* ----------------------------------------------------------------------
+     CHAT TAB: Native 2-level push stack (Chats list root <-> Conversation)
+     ---------------------------------------------------------------------- */
+  #tab-chat {
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Promote #session-drawer from slide-over drawer to full-screen root view */
+  #tab-chat #session-drawer.drawer {
+    position: absolute;
+    inset: 0;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: none;
+    border-right: 0;
+    border-radius: 0;
+    background: var(--bg);
+    z-index: 2;
+    transform: translateX(0);
+    opacity: 1;
+    box-shadow: none;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+  }
+
+  #tab-chat.m-chat-open #session-drawer.drawer {
+    transform: translateX(-22%);
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
+  #drawer-backdrop {
+    display: none !important;
+  }
+
+  /* Native header inside Chats list */
+  #tab-chat #session-drawer .drawer-head {
+    min-height: calc(44px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 12px 6px 14px;
+    background: rgba(8, 12, 22, 0.92);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(148, 178, 220, 0.14);
+    align-items: center;
+  }
+
+  #tab-chat #session-drawer .drawer-head .label {
+    font: 700 20px/1.1 var(--font-ui, var(--font-body));
+    letter-spacing: -0.015em;
+    color: var(--text);
+    text-transform: none;
+  }
+
+  #tab-chat #session-drawer .drawer-search {
+    padding: 8px 12px 6px;
+    border-bottom: 0;
+  }
+
+  #tab-chat #session-drawer #session-search {
+    height: 36px;
+    border-radius: 10px;
+    padding: 0 12px;
+    font-size: 15px;
+    background: var(--surface-2);
+    border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  }
+
+  #tab-chat #session-drawer .session-list {
+    padding: 4px 10px 18px;
+    gap: 6px;
+  }
+
+  #tab-chat #session-drawer .sess-row {
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--surface) 78%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  }
+
+  #tab-chat #session-drawer .sess-item {
+    min-height: 60px;
+    padding: 12px 13px;
+    border-radius: 14px;
+  }
+
+  /* Sign out lives in More & Settings, not inside the Chats list */
+  #tab-chat #session-drawer .drawer-foot {
+    display: none !important;
+  }
+
+  /* Conversation view pushes over Chats list from the right */
+  #tab-chat .chat-pane {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    background: var(--bg);
+    transform: translateX(100%);
+    pointer-events: none;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.45);
+  }
+
+  #tab-chat.m-chat-open .chat-pane {
+    transform: translateX(0);
+    pointer-events: auto;
+  }
+
+  /* Flush bottom safe-area on composer when tab bar is hidden in conversation */
+  body.mobile-hide-tabs-detail.mobile-detail-open #tab-chat .composer-dock {
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+
+  /* ----------------------------------------------------------------------
+     FILES ON MOBILE: Maximize vertical real estate (list + reader/editor)
+     ---------------------------------------------------------------------- */
+  #tab-kb .kb-sidebar,
+  #tab-tasks,
+  #tab-ops,
+  #tab-health,
+  #tab-terminal,
+  #tab-voice {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Strictly 1 screen at a time on mobile: list root OR pushed file reader */
+  #tab-kb #kb-split {
+    flex-direction: column;
+    height: 100%;
+  }
+
+  #tab-kb #kb-split:not(.reading) .kb-sidebar {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    border-right: 0;
+  }
+
+  #tab-kb #kb-split:not(.reading) .kb-reader {
+    display: none !important;
+  }
+
+  #tab-kb #kb-split.reading .kb-sidebar {
+    display: none !important;
+  }
+
+  #tab-kb #kb-split.reading .kb-reader {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  /* Files list root: .files-ws-bar IS the sleek 44px native top bar */
+  #tab-kb .files-ws-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    min-height: calc(44px + env(safe-area-inset-top));
+    padding: calc(env(safe-area-inset-top) + 4px) 10px 6px;
+    background: rgba(8, 12, 22, 0.92);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(148, 178, 220, 0.14);
+    box-sizing: border-box;
+  }
+
+  #tab-kb #files-ws-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 10px;
+    font: 600 14px var(--font-body);
+  }
+
+  #tab-kb #files-new-btn {
+    flex: none;
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
+
+  #tab-kb .search-box {
+    padding: 6px 10px;
+    border-bottom: 0;
+  }
+
+  #tab-kb #kb-search-input {
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+
+  #tab-kb .files-breadcrumbs {
+    padding: 0 10px 6px;
+    font-size: 12px;
+    min-height: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  }
+
+  #tab-kb .files-breadcrumbs:empty {
+    display: none;
+  }
+
+  #tab-kb .kb-tree,
+  #tab-kb .search-results {
+    padding: 4px 8px 14px;
+  }
+
+  #tab-kb .tree-link,
+  #tab-kb .fs-row {
+    min-height: 36px;
+    padding: 6px 8px;
+  }
+
+  /* Files reader / editor detail: flush top, single compact header + slim action strip */
+  #tab-kb .kb-reader {
+    padding: 0 !important;
+    overflow: hidden;
+  }
+
+  #tab-kb .kb-mobile-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: calc(44px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 10px 0 4px !important;
+    margin: 0 !important;
+    background: rgba(8, 12, 22, 0.94);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(148, 178, 220, 0.14);
+    box-sizing: border-box;
+  }
+
+  #tab-kb .m-kb-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font: 600 14.5px/1.15 var(--font-mono, var(--font-body));
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  #tab-kb #kb-page-head {
+    flex: none;
+    padding: 5px 8px !important;
+    margin: 0 !important;
+    gap: 6px;
+    align-items: center;
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  }
+
+  /* Filename is already in the "< Files | filename" bar above; hide duplicate H1/meta block */
+  #tab-kb #kb-page-head .page-head-info {
+    display: none;
+  }
+
+  #tab-kb #kb-page-head .page-head-actions {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
+  }
+
+  #tab-kb #kb-page-head .page-head-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  #tab-kb #kb-page-head .page-head-actions .btn {
+    flex: none;
+    height: 30px;
+    min-height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+    border-radius: 8px;
+  }
+
+  /* "< Files" already closes the file on mobile */
+  #tab-kb #file-close-btn {
+    display: none !important;
+  }
+
+  #tab-kb #kb-page-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 10px 12px calc(24px + env(safe-area-inset-bottom));
+    font-size: 14.5px;
+    line-height: 1.55;
+  }
+
+  #tab-kb #vim-editor-mount {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin: 0;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+
+  /* ----------------------------------------------------------------------
+     SETTINGS ON MOBILE: Compact native iOS/Android grouped list -> detail
+     ---------------------------------------------------------------------- */
+  #tab-settings.s-enhanced .s-shell {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    height: 100%;
+    max-width: none;
+  }
+
+  #tab-settings.s-enhanced .s-sidebar {
+    position: absolute;
+    inset: 0;
+    padding: 0 0 calc(14px + env(safe-area-inset-bottom));
+    border-right: 0;
+    gap: 8px;
+    background: var(--bg);
+    z-index: 2;
+    transform: translateX(0);
+    opacity: 1;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+  }
+
+  #tab-settings.s-enhanced.m-settings-detail .s-sidebar {
+    transform: translateX(-22%);
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
+  #tab-settings.s-enhanced .s-sidebar-head {
+    min-height: calc(44px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 12px 6px;
+    background: rgba(8, 12, 22, 0.92);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(148, 178, 220, 0.14);
+  }
+
+  #tab-settings.s-enhanced .s-sidebar-title {
+    font-size: 19px;
+  }
+
+  #tab-settings.s-enhanced .s-search-wrap {
+    margin: 0 10px;
+  }
+
+  #tab-settings.s-enhanced .s-search {
+    height: 36px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+
+  #tab-settings.s-enhanced .s-nav {
+    margin: 0 10px;
+    gap: 0;
+    border-radius: 13px;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+    background: var(--surface);
+  }
+
+  #tab-settings.s-enhanced .s-nav-item {
+    border-radius: 0;
+    border: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+    padding: 9px 12px;
+    min-height: 50px;
+    gap: 10px;
+    background: transparent;
+  }
+
+  #tab-settings.s-enhanced .s-nav-item:last-child {
+    border-bottom: 0;
+  }
+
+  #tab-settings.s-enhanced .s-nav-item.active {
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    border-color: color-mix(in srgb, var(--border) 55%, transparent);
+  }
+
+  #tab-settings.s-enhanced .s-nav-item:active {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+
+  #tab-settings.s-enhanced .s-nav-ico {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
+    color: var(--accent-text);
+  }
+
+  #tab-settings.s-enhanced .s-nav-ico svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  #tab-settings.s-enhanced .s-nav-text strong {
+    font-size: 14.5px;
+  }
+
+  #tab-settings.s-enhanced .s-nav-text small {
+    display: block;
+    margin-top: 1px;
+    font-size: 11.5px;
+  }
+
+  #tab-settings.s-enhanced .s-nav-chev {
+    display: inline-block;
+  }
+
+  #tab-settings.s-enhanced .s-sidebar-foot {
+    margin: 2px 10px 0;
+    padding-top: 0;
+    border-top: 0;
+    gap: 8px;
+  }
+
+  #tab-settings.s-enhanced .s-mobile-signout {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 40px;
+    border-radius: 12px;
+    border: 1px solid rgba(248, 113, 113, 0.32);
+    background: rgba(248, 113, 113, 0.08);
+    color: #fca5a5;
+    font: 600 14px var(--font-body);
+    cursor: pointer;
+  }
+
+  #tab-settings.s-enhanced .s-mobile-signout:active {
+    background: rgba(248, 113, 113, 0.16);
+  }
+
+  /* Pushed Settings detail screen */
+  @keyframes mSlideInRight {
+    from { transform: translateX(100%); }
+    to { transform: translateX(0); }
+  }
+
+  #tab-settings.s-enhanced .s-content {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    padding: 0;
+    background: var(--bg);
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.45);
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  #tab-settings.s-enhanced.m-settings-detail .s-content {
+    display: flex;
+    pointer-events: auto;
+    animation: mSlideInRight 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  #tab-settings.s-enhanced .s-content-inner {
+    max-width: none;
+    width: 100%;
+    height: 100%;
+    gap: 0;
+  }
+
+  #tab-settings.s-enhanced .s-cat-head {
+    flex: none;
+    min-height: calc(44px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 10px 0 4px;
+    background: rgba(8, 12, 22, 0.92);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(148, 178, 220, 0.14);
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  #tab-settings.s-enhanced .s-cat-back {
+    display: inline-flex;
+  }
+
+  #tab-settings.s-enhanced .s-cat-head h2 {
+    font-size: 16px;
+  }
+
+  #tab-settings.s-enhanced .s-cat-head p {
+    display: none;
+  }
+
+  #tab-settings.s-enhanced .panel-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 8px calc(20px + env(safe-area-inset-bottom));
+    gap: 8px;
+  }
+
+  #tab-settings.s-enhanced .card,
+  #tab-settings.s-enhanced .kb-p5-card {
+    padding: 11px 11px;
+    border-radius: 13px;
+  }
+
+  #tab-settings.s-enhanced .card-head,
+  #tab-settings.s-enhanced .kb-p5-hdr {
+    margin-bottom: 6px;
+  }
+
+  #tab-settings.s-enhanced .card-head h2,
+  #tab-settings.s-enhanced .kb-p5-hdr h3 {
+    font-size: 14.5px;
+  }
+
+  #tab-settings.s-enhanced .card > p.muted {
+    font-size: 12px;
+    line-height: 1.38;
+    margin: 0 0 8px;
+  }
+
+  #tab-settings.s-enhanced .check-row {
+    padding: 8px 10px;
+    margin: 5px 0;
+    gap: 10px;
+    font-size: 12.5px;
+    line-height: 1.36;
+    border-radius: 10px;
+  }
+
+  #tab-settings.s-enhanced .btn {
+    min-height: 36px;
+    padding: 6px 11px;
+    font-size: 12.5px;
+  }
+
+  #tab-settings.s-enhanced .btn.sm {
+    min-height: 32px;
+  }
+
+  #tab-settings.s-enhanced .appearance-current {
+    padding: 7px 10px;
+    margin: 6px 0 2px;
+    border-radius: 10px;
+  }
+
+  #tab-settings.s-enhanced .theme-palette {
+    gap: 5px;
+    margin: 8px 0;
+  }
+
+  #tab-settings.s-enhanced .theme-swatch {
+    padding: 6px 8px;
+    font-size: 11.5px;
+    border-radius: 8px;
+  }
+
+  /* ----------------------------------------------------------------------
+     TERMINAL ON MOBILE: Blink Shell / Termius-grade native layout
+     ---------------------------------------------------------------------- */
+  #tab-terminal .terminal-head {
+    min-height: calc(44px + env(safe-area-inset-top));
+    padding: calc(env(safe-area-inset-top) + 4px) 8px 6px;
+    gap: 6px;
+    background: rgba(8, 12, 22, 0.94);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(148, 178, 220, 0.14);
+    box-sizing: border-box;
+  }
+
+  #tab-terminal .terminal-head-left {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  #tab-terminal #terminal-ws-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 9px;
+    font: 600 13px var(--font-body);
+  }
+
+  #tab-terminal #terminal-status-pill {
+    flex: none;
+    padding: 3px 7px;
+    font-size: 10.5px;
+    border-radius: 999px;
+  }
+
+  #tab-terminal .terminal-head-actions {
+    flex: none;
+    gap: 4px;
+  }
+
+  #tab-terminal .terminal-head-actions .btn {
+    height: 32px;
+    min-height: 32px;
+    padding: 0 9px;
+    font-size: 12px;
+    border-radius: 9px;
+  }
+
+  #tab-terminal .term-screen {
+    padding: 8px 10px;
+    font: 12px/1.38 var(--font-mono);
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #tab-terminal .term-mobile-bar {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 6px 8px 8px;
+    background: rgba(9, 14, 26, 0.98);
+    border-top: 1px solid rgba(148, 178, 220, 0.16);
+    overflow: visible;
+  }
+
+  body.kbd-open #tab-terminal .term-mobile-bar {
+    padding-bottom: calc(6px + env(safe-area-inset-bottom));
+  }
+
+  #tab-terminal .term-keys-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #tab-terminal .term-keys-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  #tab-terminal .term-mkey {
+    flex: none;
+    min-width: 38px;
+    height: 32px;
+    padding: 0 9px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 178, 220, 0.22);
+    background: rgba(22, 32, 54, 0.92);
+    color: var(--text);
+    font: 600 12px/1 var(--font-mono);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: manipulation;
+  }
+
+  #tab-terminal .term-mkey:active {
+    background: color-mix(in srgb, var(--accent) 24%, var(--surface-2));
+    border-color: var(--accent);
+    color: var(--accent-text);
+  }
+
+  #tab-terminal .term-mkey-ctrl {
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.28);
+  }
+
+  #tab-terminal .term-mkey-sym {
+    min-width: 34px;
+    color: var(--accent-text);
+  }
+
+  #tab-terminal .term-input-row {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  #tab-terminal .term-prompt-sigil {
+    flex: none;
+    font: 700 14px var(--font-mono);
+    color: var(--accent-text);
+    padding-left: 2px;
+  }
+
+  #tab-terminal .term-mobile-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+    height: 38px;
+    padding: 0 11px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--border-strong, var(--border)) 90%, transparent);
+    background: #060a13;
+    color: var(--text);
+    /* 16px prevents iOS Safari auto-zoom on focus */
+    font: 16px/1.2 var(--font-mono);
+    box-sizing: border-box;
+  }
+
+  #tab-terminal .term-mobile-input:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  #tab-terminal .term-send-btn {
+    flex: none;
+    width: 40px;
+    height: 38px;
+    border-radius: 10px;
+    border: 1px solid rgba(var(--accent-rgb), 0.6);
+    background: var(--accent);
+    color: var(--on-accent, #04131a);
+    font: 700 16px/1 var(--font-mono);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  #tab-terminal .term-send-btn:active {
+    transform: scale(0.95);
+  }
+
+  /* ----------------------------------------------------------------------
+     COMMAND CENTER, TASKS & HEALTH ON MOBILE: Native spacing & real estate
+     ---------------------------------------------------------------------- */
+  #tab-ops .ops {
+    padding: 0 0 calc(16px + env(safe-area-inset-bottom));
+    gap: 10px;
+    max-width: none;
+  }
+
+  #tab-ops .ops-head {
+    gap: 0;
+  }
+
+  #tab-ops .ops-head-top {
+    min-height: calc(44px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 10px 6px 14px;
+    background: rgba(8, 12, 22, 0.94);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(148, 178, 220, 0.14);
+    box-sizing: border-box;
+  }
+
+  #tab-ops .ops-head h2 {
+    font-size: 19px;
+  }
+
+  #tab-ops .ops-stats {
+    padding: 8px 10px 0;
+    gap: 6px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  #tab-ops .ops-stats::-webkit-scrollbar {
+    display: none;
+  }
+
+  #tab-ops .ops-stat {
+    flex: none;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
+  #tab-ops .ops-list,
+  #tab-ops .ops-other {
+    margin: 0 10px;
+  }
+
+  #tab-ops .ops-list {
+    gap: 10px;
+  }
+
+  #tab-ops .ops-card {
+    padding: 12px;
+    border-radius: 14px;
+  }
+
+  #tab-ops .ops-card-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  #tab-ops .ops-card-acts {
+    display: flex;
+    gap: 6px;
+  }
+
+  #tab-ops .ops-card-acts .ops-btn {
+    flex: 1;
+    height: 34px;
+  }
+
+  #tab-ops .ops-proc {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 4px 8px;
+    align-items: center;
+    padding: 7px 4px;
+  }
+
+  #tab-ops .ops-proc-main {
+    grid-column: 1 / -1;
+    order: 2;
+  }
+
+  #tab-ops .ops-empty {
+    padding: 28px 16px;
+  }
+
+  #tab-tasks .panel-grid,
+  #tab-health .panel-grid {
+    padding: 8px 10px calc(18px + env(safe-area-inset-bottom));
+    gap: 10px;
+  }
+
+  #tab-tasks .card,
+  #tab-health .card {
+    padding: 12px;
+    border-radius: 14px;
+  }
+
+  /* ----------------------------------------------------------------------
+     MORE SHEET: Clean native header + Sign Out action
+     ---------------------------------------------------------------------- */
+  .more-sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 6px 10px;
+  }
+
+  .more-sheet-title {
+    font: 600 16px/1.2 var(--font-ui, var(--font-body));
+    color: var(--text);
+  }
+
+  .more-action-sep {
+    height: 1px;
+    margin: 8px 4px;
+    background: color-mix(in srgb, var(--border) 65%, transparent);
+  }
+
+  .more-action-item {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    border: 1px solid rgba(248, 113, 113, 0.3);
+    background: rgba(248, 113, 113, 0.08);
+    color: #fca5a5;
+    font: 600 14.5px var(--font-body);
+    cursor: pointer;
+  }
+
+  .more-action-item:active {
+    background: rgba(248, 113, 113, 0.16);
+  }
+}
+
+/* ==========================================================================
+   4. NATIVE FILE MANAGEMENT (RENAME, MOVE, DELETE, NEW FOLDER)
+   ========================================================================== */
+.fm-folder-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  min-width: 34px;
+  padding: 0 !important;
+  flex: none;
+}
+.fm-folder-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fm-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+  min-width: 0;
+}
+.fm-row:hover {
+  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+}
+.fm-row > .tree-link {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+.fm-row > .tree-link:hover {
+  background: transparent;
+}
+.fm-more-btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: 700 16px/1 var(--font-body);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.4;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.fm-row:hover .fm-more-btn,
+.fm-more-btn:focus-visible {
+  opacity: 1;
+}
+.fm-more-btn:hover {
+  background: var(--surface-3, var(--surface-2));
+  color: var(--accent-text);
+}
+
+.fm-backdrop:not(.hidden) {
+  position: fixed;
+  inset: 0;
+  z-index: 180;
+  background: rgba(2, 4, 10, 0.58);
+  backdrop-filter: blur(3px);
+}
+.fm-sheet:not(.hidden) {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -48%);
+  opacity: 0;
+  z-index: 181;
+  width: min(420px, calc(100vw - 24px));
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid var(--border-strong, var(--border));
+  background: var(--surface, #0b101d);
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.65);
+  transition: transform 0.18s ease, opacity 0.18s ease;
+  box-sizing: border-box;
+}
+.fm-sheet.open {
+  transform: translate(-50%, -50%);
+  opacity: 1;
+}
+.fm-grip {
+  width: 38px;
+  height: 5px;
+  border-radius: 3px;
+  margin: 0 auto 10px;
+  background: var(--border-strong, rgba(148, 178, 220, 0.3));
+}
+.fm-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.fm-head-text {
+  min-width: 0;
+  flex: 1;
+}
+.fm-title {
+  font: 600 16px/1.2 var(--font-ui, var(--font-body));
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fm-sub {
+  margin-top: 2px;
+  font: 12px/1.3 var(--font-mono);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fm-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fm-act {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.fm-act:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-2));
+}
+.fm-act-ico {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-text);
+  font-size: 15px;
+}
+.fm-act-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.fm-act-text strong {
+  font: 600 14px/1.2 var(--font-body);
+}
+.fm-act-text small {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fm-act-danger {
+  border-color: rgba(248, 113, 113, 0.28);
+  background: rgba(248, 113, 113, 0.06);
+}
+.fm-act-danger:hover {
+  border-color: var(--err);
+  background: rgba(248, 113, 113, 0.14);
+}
+.fm-act-danger .fm-act-ico {
+  background: rgba(248, 113, 113, 0.16);
+  color: #fca5a5;
+}
+.fm-act-danger .fm-act-text strong {
+  color: #fca5a5;
+}
+.fm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fm-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong, var(--border));
+  background: var(--bg);
+  color: var(--text);
+  font: 15px var(--font-mono);
+  box-sizing: border-box;
+}
+.fm-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.fm-dir-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 110px;
+  overflow-y: auto;
+}
+.fm-chip {
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-soft);
+  font: 12px var(--font-mono);
+  cursor: pointer;
+}
+.fm-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.fm-warn {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+.fm-err {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.1);
+  color: #fca5a5;
+  font-size: 12.5px;
+}
+.fm-form-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 820px) {
+  .fm-more-btn {
+    width: 36px;
+    height: 36px;
+    opacity: 0.82;
+  }
+  .fm-sheet:not(.hidden) {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    padding: 8px 14px calc(16px + env(safe-area-inset-bottom));
+    border-radius: 20px 20px 0 0;
+    border-bottom: 0;
+    transform: translateY(100%);
+    opacity: 1;
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .fm-sheet.open {
+    transform: translateY(0);
+  }
+  .fm-input {
+    font-size: 16px;
+  }
+  .fm-form-acts .btn {
+    flex: 1;
+    min-height: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #tab-chat #session-drawer.drawer,
+  #tab-chat .chat-pane,
+  #tab-settings.s-enhanced .s-sidebar,
+  #tab-settings.s-enhanced .s-content {
+    transition: none !important;
+  }
+}
+
+/* ==========================================================================
+   5. HEALTH & GIT REDESIGN (DESKTOP POLISH + NATIVE MOBILE SHELL)
+   ========================================================================== */
+.m-health-seg {
+  display: none;
+}
+
+#tab-health .card {
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface) 95%, var(--accent) 5%),
+    var(--surface)
+  );
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2);
+}
+
+#tab-health .card-head {
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+#tab-health .card-head h2 {
+  margin: 0;
+  font: 600 16px/1.2 var(--font-ui, var(--font-body));
+  letter-spacing: -0.005em;
+  text-transform: none;
+  color: var(--text);
+}
+
+#tab-health .metric {
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+}
+
+#tab-health .metric-val {
+  font: 700 22px/1.1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-text);
+}
+
+#tab-health .metric-lbl {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+#tab-health .finding {
+  border-radius: 12px;
+  padding: 12px 14px;
+  gap: 12px;
+  background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+}
+
+#tab-health .finding code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#tab-health .kv-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font: 13px/1.45 var(--font-mono);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#tab-health .kv-box > div {
+  padding: 4px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+}
+
+#tab-health .kv-box > div:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+#tab-health .kv-box strong {
+  color: var(--muted);
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+#tab-health .git-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#tab-health .push-box {
+  border: 1px solid rgba(248, 113, 113, 0.32);
+  background: rgba(248, 113, 113, 0.06);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#tab-health .push-box .check-row {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+#tab-health .console {
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 820px) {
+  #tab-health {
+    overflow: hidden;
+  }
+
+  /* iOS-style segmented control under the Health & Git header */
+  .m-health-seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    margin: 8px 12px 4px;
+    padding: 3px;
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--surface-2) 92%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+    flex: none;
+  }
+
+  .m-seg-btn {
+    height: 34px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font: 600 13.5px/1 var(--font-body);
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+
+  .m-seg-btn.active {
+    background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+    color: var(--text);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  }
+
+  #tab-health .panel-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 12px calc(22px + env(safe-area-inset-bottom));
+    gap: 12px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  #tab-health[data-hg-active="health"] .card[data-hg-pane="git"],
+  #tab-health[data-hg-active="git"] .card[data-hg-pane="health"] {
+    display: none;
+  }
+
+  #tab-health .card {
+    padding: 14px;
+    border-radius: 16px;
+  }
+
+  #tab-health .card-head .btn {
+    min-height: 36px;
+    padding: 0 13px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
+
+  #tab-health .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  #tab-health .metric {
+    padding: 11px 12px;
+  }
+
+  #tab-health .metric-val {
+    font-size: 20px;
+  }
+
+  #tab-health .findings-list {
+    max-height: none;
+    overflow: visible;
+    gap: 10px;
+  }
+
+  #tab-health .finding {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  #tab-health .finding > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  #tab-health .finding .small {
+    margin-top: 4px;
+    line-height: 1.45;
+  }
+
+  #tab-health .finding .btn {
+    width: 100%;
+    min-height: 40px;
+    justify-content: center;
+    border-radius: 10px;
+    font-size: 13.5px;
+  }
+
+  #tab-health #git-pull-btn,
+  #tab-health #git-commit-form .btn,
+  #tab-health #git-push-btn {
+    width: 100%;
+    min-height: 44px;
+    border-radius: 11px;
+    font-size: 14.5px;
+  }
+
+  #tab-health #git-commit-form {
+    margin: 0;
+    gap: 8px;
+  }
+
+  #tab-health #git-commit-msg {
+    width: 100%;
+    min-height: 44px;
+    font-size: 16px; /* prevents iOS Safari auto-zoom on focus */
+    border-radius: 11px;
+    padding: 10px 12px;
+    box-sizing: border-box;
+  }
+
+  #tab-health .push-box .check-row {
+    min-height: 40px;
+    align-items: center;
+    gap: 10px;
+  }
+
+  #tab-health .console {
+    max-height: 240px;
+  }
+}
+
+/* ==========================================================================
+   6. ADD TO HOME SCREEN (STANDALONE / PWA MODE)
+   ========================================================================== */
+.more-reload-btn {
+  display: none;
+}
+
+html.pwa-standalone,
+html.pwa-standalone body,
+html.pwa-standalone body:has(.app-shell:not(.hidden)) {
+  height: var(--pwa-h, 100dvh);
+  min-height: var(--pwa-h, 100dvh);
+  overscroll-behavior-y: none;
+}
+
+html.pwa-standalone .more-reload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-soft);
+  font: 500 12.5px/1 var(--font-body);
+  cursor: pointer;
+}
+
+html.pwa-standalone .more-reload-btn:active {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+/* Native app feel in standalone mode: prevent accidental text selection on UI chrome
+   while keeping messages, code blocks, files, and inputs fully selectable. */
+html.pwa-standalone .m-nav,
+html.pwa-standalone .mobile-tabs,
+html.pwa-standalone .m-health-seg,
+html.pwa-standalone .sess-row,
+html.pwa-standalone .s-nav-item,
+html.pwa-standalone .more-sheet,
+html.pwa-standalone button {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+@media (max-width: 820px) {
+  /* Edge-to-edge full-screen sizing in Home Screen (standalone) mode:
+     .app-shell spans the full physical height (--pwa-h) and owns the single top status-bar cushion
+     (--pwa-safe-top) so EVERY view (including Voice) clears the Dynamic Island / status bar with
+     zero clipping and zero double top padding. */
+  html.pwa-standalone .app-shell {
+    box-sizing: border-box;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: auto;
+    height: var(--pwa-h, 100dvh);
+    min-height: 0;
+    padding-top: calc(var(--pwa-safe-top, env(safe-area-inset-top, 0px)) + 16px);
+    background-color: #080c16;
+  }
+
+  html.pwa-standalone body.kbd-open .app-shell {
+    top: var(--vvtop, 0px);
+    bottom: auto;
+    height: var(--vvh);
+    min-height: 0;
+  }
+
+  /* Child headers no longer add env(safe-area-inset-top) because .app-shell already clears it */
+  html.pwa-standalone .m-nav,
+  html.pwa-standalone #tab-kb .files-ws-bar,
+  html.pwa-standalone #tab-kb .kb-mobile-bar,
+  html.pwa-standalone #tab-chat #session-drawer .drawer-head,
+  html.pwa-standalone #tab-settings.s-enhanced .s-sidebar-head,
+  html.pwa-standalone #tab-settings.s-enhanced .s-cat-head,
+  html.pwa-standalone #tab-terminal .terminal-head,
+  html.pwa-standalone #tab-ops .ops-head-top {
+    box-sizing: border-box;
+    min-height: 42px;
+    padding-top: 4px !important;
+  }
+
+  html.pwa-standalone .mobile-tabs {
+    box-sizing: border-box;
+    min-height: calc(46px + env(safe-area-inset-bottom));
+    padding: 2px 0 env(safe-area-inset-bottom);
+  }
+
+  html.pwa-standalone .mobile-tabs .tab {
+    min-height: 44px;
+    padding: 3px 2px;
+  }
+
+  html.pwa-standalone #tab-chat .chat-messages {
+    padding: 10px 8px 12px;
+    gap: 10px;
+  }
+
+  html.pwa-standalone #tab-chat .composer-dock {
+    padding: 4px 8px 6px;
+  }
+
+  html.pwa-standalone body.mobile-hide-tabs-detail.mobile-detail-open #tab-chat .composer-dock {
+    padding: 4px 8px max(8px, env(safe-area-inset-bottom));
+  }
+
+  /* When the keyboard is open, there is no home indicator under the composer: drop the 34px gap */
+  body.kbd-open #tab-chat .composer-dock,
+  html.pwa-standalone body.kbd-open #tab-chat .composer-dock {
+    padding-bottom: 6px !important;
+  }
+
+  /* Keep scrollable root views flush to the tab bar without excessive dead bottom whitespace */
+  html.pwa-standalone #tab-health .panel-grid,
+  html.pwa-standalone #tab-tasks .panel-grid,
+  html.pwa-standalone #tab-ops .ops {
+    padding-left: 10px;
+    padding-right: 10px;
+    padding-bottom: 14px;
+  }
+}
+
+@media (display-mode: standalone) {
+  html,
+  body {
+    height: 100%;
+    overscroll-behavior-y: none;
+  }
+}

@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#060911" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>KB// Harness</title>
+  <link rel="stylesheet" href="/static/app.css?v=20261217n" />
+  <link rel="stylesheet" href="/static/theme.css?v=20261222a" />
+  <link rel="stylesheet" href="/static/live.css?v=20261219a" />
+</head>
+<body>
+  <a href="#main-area" class="skip-link">Skip to content</a>
+
+  <!-- Instant Boot Loader -->
+  <div id="boot-loader" class="boot-loader" role="status" aria-live="polite">
+    <div class="boot-box">
+      <div class="brand-lg">KB<span class="slash">//</span> HARNESS</div>
+      <div class="boot-bar"><div class="boot-bar-fill"></div></div>
+      <div id="boot-status" class="muted small mono">INITIALIZING SECURE CONTROL PLANE...</div>
+    </div>
+  </div>
+
+  <!-- Global Toast Notifications -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <!-- Guided 4-Step Setup Wizard View (localhost only) -->
+  <section id="setup-view" class="auth-shell hidden">
+    <div class="auth-card wizard-card">
+      <div class="brand-lg">KB<span class="slash">//</span> HARNESS SETUP</div>
+      <div class="stepper" id="wizard-stepper">
+        <span class="step active" data-step="1">1. Password</span>
+        <span class="step" data-step="2">2. 2FA QR</span>
+        <span class="step" data-step="3">3. Agents</span>
+        <span class="step" data-step="4">4. Tailscale</span>
+        <span class="step" data-step="5">5. Voice &amp; Cloud</span>
+      </div>
+
+      <!-- Step 1: Master Password -->
+      <div class="wizard-pane" data-step="1">
+        <p class="muted">Create a master password for your private KB web app. Stored hashed outside git in <code>~/.config/kb-harness/</code>.</p>
+        <label class="field">
+          <span>Master password (min 8 chars)</span>
+          <div class="pw-wrap">
+            <input id="setup-password" type="password" autocomplete="new-password" minlength="8" placeholder="Choose a strong password" />
+            <button type="button" class="btn ghost sm pw-toggle" data-target="setup-password">Show</button>
+          </div>
+        </label>
+        <label class="field">
+          <span>Confirm password</span>
+          <div class="pw-wrap">
+            <input id="setup-password2" type="password" autocomplete="new-password" minlength="8" placeholder="Re-enter password" />
+            <button type="button" class="btn ghost sm pw-toggle" data-target="setup-password2">Show</button>
+          </div>
+        </label>
+        <div id="setup-pw-hint" class="muted small"></div>
+        <div id="setup-err-1" class="alert err hidden" role="alert"></div>
+        <div class="wizard-nav">
+          <span></span>
+          <button id="wiz-next-1" type="button" class="btn primary">Next: 2FA Setup →</button>
+        </div>
+        <details id="setup-import-box" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
+          <summary class="small muted" style="cursor:pointer;user-select:none">Migrating from another machine? Import a full KB Backup (.tar.gz)</summary>
+          <p class="muted small" style="margin:8px 0">Restores your auth, sessions DB, settings, wiki, skills, and voice config automatically, then lists any agent CLIs or OAuth sign-ins needed on this host.</p>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input id="setup-import-file" type="file" accept=".tar.gz,.tgz,application/gzip" />
+            <button id="setup-import-btn" type="button" class="btn primary sm">Import &amp; Configure</button>
+          </div>
+          <div id="setup-import-result" style="margin-top:10px"></div>
+        </details>
+      </div>
+
+      <!-- Step 2: Optional TOTP 2FA with Scannable QR Code -->
+      <div class="wizard-pane hidden" data-step="2">
+        <p class="muted">Add a second factor using Authy, Apple Passwords, Google Authenticator, 1Password, or KeePassXC.</p>
+        <label class="check-row">
+          <input id="setup-totp" type="checkbox" checked />
+          <span><strong>Enable TOTP 2FA (Recommended)</strong> — scan QR code with your authenticator app</span>
+        </label>
+        <div id="setup-totp-box" class="qr-panel">
+          <div class="qr-frame">
+            <img id="setup-qr-img" alt="Scan this TOTP QR code with your authenticator app" />
+          </div>
+          <div class="qr-meta">
+            <div class="muted small">Can't scan? Manual setup key:</div>
+            <div class="secret-row">
+              <code id="setup-totp-secret">Loading...</code>
+              <button id="copy-setup-secret" type="button" class="btn ghost sm">Copy</button>
+            </div>
+            <label class="field">
+              <span>Enter the 6-digit code from your app to confirm scan</span>
+              <input id="setup-totp-code" type="text" inputmode="numeric" maxlength="7" autocomplete="one-time-code" placeholder="123456" />
+            </label>
+          </div>
+        </div>
+        <div id="setup-err-2" class="alert err hidden" role="alert"></div>
+        <div class="wizard-nav">
+          <button id="wiz-back-2" type="button" class="btn ghost">← Back</button>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button id="wiz-skip-2" type="button" class="btn ghost">Skip 2FA →</button>
+            <button id="wiz-next-2" type="button" class="btn primary">Next: Agents &amp; Name →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 3: Agent Adapters & Universal Agent Name -->
+      <div class="wizard-pane hidden" data-step="3">
+        <p class="muted">Detected harnesses are pre-checked. Uncheck any you want disabled, or use <strong>Other</strong> to describe custom adapters for your agent to build.</p>
+        <div id="setup-adapters-list" class="check-grid"></div>
+        <label class="check-row">
+          <input id="setup-other-toggle" type="checkbox" />
+          <span><strong>Other</strong> — describe additional adapters for your agent to build</span>
+        </label>
+        <textarea id="setup-other-note" class="hidden" rows="3" placeholder="e.g., Add Codex CLI for Python refactors, or a local Ollama endpoint..."></textarea>
+        <label class="field">
+          <span>Your Name (saved to <code>core/identity.md</code> for KB attribution)</span>
+          <input id="setup-maintainer-name" type="text" maxlength="80" placeholder="e.g. Ada Lovelace" />
+        </label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <label class="field">
+            <span>Public Alias (optional)</span>
+            <input id="setup-maintainer-alias" type="text" maxlength="60" placeholder="e.g. ada" />
+          </label>
+          <label class="field">
+            <span>Title / Role (optional)</span>
+            <input id="setup-maintainer-title" type="text" maxlength="80" placeholder="e.g. Security Engineer" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Default Project Workspace (optional — defaults to this KB)</span>
+          <input id="setup-app-workspace" type="text" maxlength="260" placeholder="Leave blank for KB root, or e.g. /workspace" />
+        </label>
+        <label class="field">
+          <span>Universal Agent Name / Wake-Word (optional — rename all your agents)</span>
+          <input id="setup-agent-name" type="text" maxlength="60" placeholder="e.g. KB Assistant, Atlas (leave blank for default)" />
+        </label>
+        <div id="setup-err-3" class="alert err hidden" role="alert"></div>
+        <div class="wizard-nav">
+          <button id="wiz-back-3" type="button" class="btn ghost">← Back</button>
+          <button id="wiz-finish-init" type="button" class="btn primary">Save &amp; Continue to Tailscale →</button>
+        </div>
+      </div>
+
+      <!-- Step 4: Private Multi-Device Access (Optional) -->
+      <div class="wizard-pane hidden" data-step="4">
+        <div class="alert ok">Account &amp; agents saved! Configure private Tailscale HTTPS and background startup below, or skip and configure anytime under <strong>Settings → System</strong>.</div>
+        <div id="wiz-system-cards" class="sys-cards">
+          <div class="loading-row"><span class="spinner"></span> Checking Tailscale &amp; host service...</div>
+        </div>
+        <div class="wizard-nav">
+          <button id="wiz-back-4" type="button" class="btn ghost">← Back</button>
+          <span class="muted small live-sync-note"><span class="pulse-dot"></span> Live status</span>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button id="wiz-skip-4" type="button" class="btn ghost">Skip →</button>
+            <button id="wiz-next-4" type="button" class="btn primary">Next: Voice &amp; Cloud →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 5: Voice, Cloud Keys & Optional Integrations (Skippable) -->
+      <div class="wizard-pane hidden" data-step="5">
+        <p class="muted">Configure voice and optional API keys right now so you're fully set up before your first chat — or click <strong>Skip &amp; Open App</strong> to configure any of these later.</p>
+        <div class="card" style="padding:12px 14px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <div class="small" style="font-weight:600">LOCAL VOICE &amp; VOICE CLONING (NO AUTH REQUIRED)</div>
+            <span id="wiz-voice-badge" class="pill">Checking…</span>
+          </div>
+          <p class="muted small" style="margin:0 0 8px">Runs Whisper speech-to-text, LiveKit local server, and optional local zero-shot voice cloning privately on this machine. Configure anytime in the <strong>Voice</strong> tab.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button id="wiz-install-local-voice" type="button" class="btn primary sm">Install Local Voice</button>
+            <button id="wiz-install-voice-clone" type="button" class="btn ghost sm">Install Local Voice Cloning</button>
+          </div>
+          <div id="wiz-voice-status" class="muted small" style="margin-top:6px"></div>
+        </div>
+
+        <div class="card" style="padding:12px 14px;margin-bottom:10px">
+          <div class="small" style="font-weight:600;margin-bottom:6px">CLOUD VOICE &amp; GEMINI API KEYS (OPTIONAL)</div>
+          <p class="muted small" style="margin:0 0 8px">Stored privately outside git (mode 0600). Leave any blank to skip — editable anytime in the <strong>Voice</strong> tab.</p>
+          <div style="display:grid;gap:6px">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <label class="field">
+                <span>Gemini API Key (General Q&amp;A)</span>
+                <input id="wiz-gemini-key" type="password" autocomplete="off" placeholder="AIza..." />
+              </label>
+              <label class="field">
+                <span>ElevenLabs API Key (Cloud Voice)</span>
+                <input id="wiz-eleven-key" type="password" autocomplete="off" placeholder="sk_..." />
+              </label>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <label class="field">
+                <span>ElevenLabs Voice ID</span>
+                <input id="wiz-eleven-voice" type="text" autocomplete="off" placeholder="Voice ID" />
+              </label>
+              <label class="field">
+                <span>LiveKit Cloud URL</span>
+                <input id="wiz-lk-url" type="text" autocomplete="off" placeholder="wss://your-project.livekit.cloud" />
+              </label>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <label class="field">
+                <span>LiveKit API Key</span>
+                <input id="wiz-lk-key" type="password" autocomplete="off" placeholder="API..." />
+              </label>
+              <label class="field">
+                <span>LiveKit API Secret</span>
+                <input id="wiz-lk-secret" type="password" autocomplete="off" placeholder="Secret" />
+              </label>
+            </div>
+          </div>
+          <div style="margin-top:8px;display:flex;align-items:center;gap:8px">
+            <button id="wiz-save-voice-keys" type="button" class="btn primary sm">Save Voice Keys</button>
+            <span id="wiz-keys-status" class="muted small"></span>
+          </div>
+        </div>
+
+        <div class="card" style="padding:10px 14px;margin-bottom:8px">
+          <div class="small" style="font-weight:600;margin-bottom:4px">WHERE TO CONFIGURE EVERYTHING LATER</div>
+          <ul class="small muted" style="margin:0 0 0 18px;padding:0;display:grid;gap:3px">
+            <li><strong>Agent CLIs &amp; OAuth Sign-In:</strong> <strong>Settings → Agents</strong> (or run OAuth in the <strong>Terminal</strong> tab, e.g. <code>pi</code> for GitHub Copilot, <code>claude login</code>, <code>opencode auth login</code>).</li>
+            <li><strong>Voice, Greetings &amp; Wake Word:</strong> <strong>Voice</strong> tab.</li>
+            <li><strong>Colab GPU / Local LLMs &amp; Backups:</strong> <strong>Settings → Colab GPU</strong> and <strong>Settings → Backup &amp; Migration</strong>.</li>
+          </ul>
+        </div>
+        <div class="wizard-nav">
+          <button id="wiz-back-5" type="button" class="btn ghost">← Back</button>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button id="wiz-skip-5" type="button" class="btn ghost">Skip &amp; Open App</button>
+            <button id="wiz-enter-app" type="button" class="btn primary">Finish &amp; Open KB// Harness →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Login View -->
+  <section id="login-view" class="auth-shell hidden">
+    <div class="auth-card">
+      <div class="brand-lg">KB<span class="slash">//</span> HARNESS</div>
+      <p class="muted">Private knowledgebase control plane.</p>
+      <form id="login-form">
+        <label class="field">
+          <span>Password</span>
+          <input id="login-password" type="password" autocomplete="current-password" required />
+        </label>
+        <label id="login-totp-wrap" class="field hidden">
+          <span>6-digit TOTP code</span>
+          <input id="login-totp" type="text" inputmode="numeric" pattern="[0-9 ]*" autocomplete="one-time-code" placeholder="000000" />
+        </label>
+        <div id="login-error" class="alert err hidden" role="alert"></div>
+        <button type="submit" class="btn primary full">Sign In</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Main Authenticated App -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <button id="drawer-toggle" type="button" class="icon-btn mobile-only" aria-label="Toggle sessions drawer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="15" y2="18"/></svg>
+      </button>
+      <div class="brand">KB<span class="slash">//</span> HARNESS</div>
+      <nav class="tabs desktop-tabs" aria-label="Views">
+        <button type="button" class="tab active" data-tab="chat">Chat</button>
+        <button type="button" class="tab" data-tab="kb">Files</button>
+        <button type="button" class="tab" data-tab="terminal">Terminal</button>
+        <button type="button" class="tab" data-tab="voice">Voice</button>
+        <button type="button" class="tab" data-tab="ops">Command</button>
+        <button type="button" class="tab" data-tab="tasks">Tasks</button>
+        <button type="button" class="tab" data-tab="health">Health &amp; Git <span id="health-dot" class="dot"></span></button>
+        <button type="button" class="tab" data-tab="settings">Settings</button>
+      </nav>
+      <div class="status-pills">
+        <div class="layout-wrap">
+          <button id="layout-btn" type="button" class="pill layout-pill" aria-haspopup="menu" aria-expanded="false" title="Pane layout: presets, split, save (Alt+1…8 open views, Alt+\ split)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16M10 12h11"/></svg>
+            <span class="desktop-only">Layout</span>
+          </button>
+          <div id="layout-menu" class="layout-menu hidden" role="menu"></div>
+        </div>
+        <button id="topbar-terminal-btn" type="button" class="pill term-pill" title="Toggle interactive terminal (Ctrl+`)">
+          <span class="mono">&gt;_</span>
+          <span class="desktop-only">Term</span>
+        </button>
+        <button id="topbar-quota-btn" type="button" class="pill quota-pill" title="Model &amp; live usage windows">
+          <span id="topbar-quota-dot" class="q-dot ok"></span>
+          <span id="topbar-quota-label">Auto</span>
+        </button>
+        <span id="git-pill" class="pill desktop-only" title="KB git status">git</span>
+        <span id="lock-pill" class="pill hidden" title="Active write locks">lock</span>
+        <button id="mobile-new-chat-btn" type="button" class="icon-btn mobile-only" aria-label="New chat" title="New chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button id="logout-btn" type="button" class="btn ghost sm desktop-only">Sign out</button>
+      </div>
+    </header>
+
+    <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+
+    <main id="main-area" class="main-area">
+      <!-- CHAT VIEW -->
+      <section id="tab-chat" class="view active">
+        <aside id="session-drawer" class="drawer" aria-label="Chat sessions">
+          <div class="drawer-head">
+            <span class="label">// SESSIONS</span>
+            <span class="new-split"><button id="new-chat-btn" type="button" class="btn primary sm">+ New</button><button id="new-chat-opts-btn" type="button" class="btn primary sm new-split-caret" aria-label="New chat options: model and start mode" title="Model and start mode" aria-haspopup="dialog">▾</button></span>
+          </div>
+          <div class="drawer-search">
+            <input id="session-search" type="search" placeholder="Filter chats..." aria-label="Filter chat sessions" />
+          </div>
+          <div id="session-list" class="session-list"></div>
+          <div class="drawer-foot mobile-only">
+            <button id="mobile-logout-btn" type="button" class="btn ghost sm full">Sign out</button>
+          </div>
+        </aside>
+
+        <div class="chat-pane">
+          <div id="auto-resume-banner" class="auto-resume-banner hidden" role="status">
+            <div class="auto-resume-text">
+              <span class="auto-resume-icon" aria-hidden="true">⏱</span>
+              <div>
+                <strong id="auto-resume-title">Auto-resume scheduled</strong>
+                <div id="auto-resume-meta" class="muted small"></div>
+              </div>
+            </div>
+            <div class="auto-resume-actions">
+              <button id="auto-resume-now-btn" type="button" class="btn primary sm">Resume Now</button>
+              <button id="auto-resume-cancel-btn" type="button" class="btn ghost sm">Cancel</button>
+            </div>
+          </div>
+          <div id="chat-messages" class="chat-messages" aria-live="polite">
+            <div class="empty-state">
+              <p class="machine-title">READY FOR INPUT</p>
+              <p class="muted">Live usage-window routing picks the best available model automatically.</p>
+            </div>
+          </div>
+
+          <button id="scroll-bottom-btn" type="button" class="scroll-bottom-btn hidden" aria-label="Jump to latest message">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+
+          <!-- Floating Unified Composer Dock -->
+          <div class="composer-dock">
+            <div id="slash-menu" class="slash-menu hidden" role="listbox" aria-label="Slash commands"></div>
+            <div id="composer-actions-menu" class="composer-menu hidden" role="dialog" aria-label="Chat options">
+              <div class="composer-menu-title">CHAT OPTIONS</div>
+              <div class="composer-menu-label">Permission mode</div>
+              <div class="composer-menu-modes" role="group" aria-label="Permission mode">
+                <button type="button" class="composer-menu-chip" data-menu-mode="plan">Plan</button>
+                <button type="button" class="composer-menu-chip" data-menu-mode="edit">Edit</button>
+                <button type="button" class="composer-menu-chip" data-menu-mode="auto">Auto</button>
+              </div>
+              <label class="composer-menu-field">
+                <span>Workspace</span>
+                <select id="menu-workspace" aria-label="Workspace"></select>
+              </label>
+              <div class="composer-menu-actions">
+                <button id="menu-diff-btn" type="button" class="btn ghost sm">± Diff</button>
+                <button id="menu-all-controls-btn" type="button" class="btn ghost sm">All controls…</button>
+              </div>
+            </div>
+            <form id="chat-form" class="composer-card">
+              <div id="composer-queue-tray" class="hidden" style="padding:6px 10px 4px;border-bottom:1px solid var(--border);display:grid;gap:4px"></div>
+              <div class="composer-input-wrap">
+                <textarea id="chat-input" rows="1" placeholder="Message KB Assistant... (type / for commands)" aria-label="Message input" enterkeyhint="enter"></textarea>
+              </div>
+              <div class="composer-toolbar">
+                <div class="composer-pills">
+                  <button id="composer-model-btn" type="button" class="ctx-pill model-trigger composer-model-pill" title="Select model, effort, harness &amp; view live usage windows">
+                    <span id="composer-q-dot" class="q-dot ok"></span>
+                    <span id="composer-model-label" class="ctx-pill-text">Auto</span>
+                    <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                  <button id="composer-mode-btn" type="button" class="ctx-pill composer-secondary mode-edit" title="Click to cycle permission mode (Edit / Plan / Auto)">
+                    <span class="mode-dot"></span>
+                    <span id="composer-mode-label">Edit</span>
+                  </button>
+                  <button id="composer-ws-btn" type="button" class="ctx-pill composer-secondary" title="Workspace &amp; write scope">
+                    <span id="composer-ws-label">KB</span>
+                  </button>
+                  <button id="composer-diff-btn" type="button" class="ctx-pill composer-secondary" title="Inspect live workspace git diff (/diff)">
+                    <span>± Diff</span>
+                  </button>
+                  <button id="composer-actions-btn" type="button" class="ctx-pill composer-actions-btn mobile-only mode-edit" aria-label="Chat options" aria-haspopup="true" aria-expanded="false" title="Mode, workspace &amp; diff">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="12" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>
+                    <span class="mode-dot"></span>
+                  </button>
+                </div>
+                <div class="composer-right">
+                  <span id="composer-kbd-hint" class="kbd-hint desktop-only" title="Press Enter to send, Shift+Enter for a new line">↵ Send</span>
+                  <button id="queue-btn" type="button" class="btn ghost sm hidden" aria-label="Queue message" title="Queue message to run right after the current turn finishes">+ Queue</button>
+                  <button id="stop-btn" type="button" class="stop-fab hidden" aria-label="Stop running turn" title="Stop running turn">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                  </button>
+                  <button id="send-btn" type="submit" class="send-fab" aria-label="Send message" title="Send message (or interrupt &amp; force send while running)">
+                    <svg class="icon-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                    <svg class="icon-force hidden" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- FILES & KB EXPLORER + VIM EDITOR VIEW -->
+      <section id="tab-kb" class="view">
+        <div id="kb-split" class="split-view">
+          <aside class="kb-sidebar">
+            <div class="files-ws-bar">
+              <select id="files-ws-select" aria-label="Select workspace"></select>
+              <button id="files-new-btn" type="button" class="btn ghost sm" title="New file">+ File</button>
+            </div>
+            <div class="search-box">
+              <input id="kb-search-input" type="search" placeholder="Search files or KB..." aria-label="Search files" />
+            </div>
+            <div id="files-breadcrumbs" class="files-breadcrumbs"></div>
+            <div id="kb-search-results" class="search-results hidden"></div>
+            <div id="kb-tree" class="kb-tree"></div>
+          </aside>
+          <article class="kb-reader">
+            <div class="kb-mobile-bar mobile-only">
+              <button id="kb-back-btn" type="button" class="btn ghost sm">← Back to Files</button>
+            </div>
+            <div id="kb-page-head" class="page-head hidden">
+              <div class="page-head-info">
+                <h1 id="kb-page-title"></h1>
+                <div id="kb-page-meta" class="meta-row"></div>
+              </div>
+              <div class="page-head-actions">
+                <button id="file-vim-toggle-btn" type="button" class="btn ghost sm hidden" title="Toggle between Vim modal keys and normal text editor">Vim: ON</button>
+                <button id="file-mode-toggle-btn" type="button" class="btn ghost sm hidden">Preview</button>
+                <button id="file-discard-btn" type="button" class="btn ghost sm hidden" title="Revert unsaved edits">Discard</button>
+                <button id="file-save-btn" type="button" class="btn primary sm hidden">Save</button>
+                <button id="kb-chat-page-btn" type="button" class="btn ghost sm">Chat</button>
+                <button id="file-close-btn" type="button" class="icon-btn" aria-label="Close file" title="Close file">✕</button>
+              </div>
+            </div>
+            <div id="kb-page-body" class="prose">
+              <p class="muted">Select any file from your Knowledgebase or project workspaces to view or edit in Vim mode.</p>
+            </div>
+            <div id="vim-editor-mount" class="vim-editor-mount hidden"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- TASKS & DRAFTS VIEW -->
+      <section id="tab-tasks" class="view">
+        <div class="panel-grid">
+          <div class="card">
+            <div class="card-head">
+              <h2>// OPEN TASKS (core/tasks.md)</h2>
+              <button id="refresh-tasks-btn" type="button" class="btn ghost sm">Refresh</button>
+            </div>
+            <div id="tasks-body" class="prose"></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h2>// UNREVIEWED DRAFTS</h2>
+              <button id="start-draft-review-btn" type="button" class="btn primary sm">Start draft review</button>
+            </div>
+            <div id="drafts-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- HEALTH & GIT VIEW -->
+      <section id="tab-health" class="view">
+        <div class="panel-grid">
+          <div class="card">
+            <div class="card-head">
+              <h2>// KB HEALTH AUDIT (0 LLM TOKENS)</h2>
+              <button id="run-health-btn" type="button" class="btn primary sm">Run Audit</button>
+            </div>
+            <div id="health-metrics" class="metric-grid"></div>
+            <div id="health-findings" class="findings-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>// SERIALIZED GIT &amp; SYNC</h2>
+              <button id="git-refresh-btn" type="button" class="btn ghost sm">Refresh</button>
+            </div>
+            <div id="git-details" class="kv-box"></div>
+            <div class="git-actions">
+              <button id="git-pull-btn" type="button" class="btn ghost">Fast-Forward Pull</button>
+              <form id="git-commit-form" class="inline-form">
+                <input id="git-commit-msg" type="text" placeholder="Commit message (runs integrity gate first)" required />
+                <button type="submit" class="btn primary">Gated Commit</button>
+              </form>
+              <div class="push-box">
+                <label class="check-row">
+                  <input id="git-push-confirm" type="checkbox" />
+                  <span>I explicitly approve this one-time push to remote</span>
+                </label>
+                <button id="git-push-btn" type="button" class="btn danger" disabled>Push to Remote</button>
+              </div>
+              <pre id="git-output" class="console hidden"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS VIEW -->
+      <section id="tab-settings" class="view">
+        <div class="panel-grid">
+          <div class="settings-intro">
+            <div>
+              <div class="settings-kicker">Control center</div>
+              <h1>Settings</h1>
+              <p class="muted">Tune how the KB assistant looks, routes work, resumes long tasks, and connects to this machine.</p>
+            </div>
+            <span class="settings-active-theme" title="Current effective accent color"><span class="dot"></span><span id="settings-intro-theme">Core · cyan</span></span>
+          </div>
+
+          <div class="card settings-appearance" id="appearance-card">
+            <div class="card-head">
+              <h2>// APPEARANCE</h2>
+              <span class="pill" id="settings-theme-pill">Core</span>
+            </div>
+            <p class="muted small">Agent accent colors follow the task domain. Each chat remembers its last color and updates live on every connected screen.</p>
+            <div class="appearance-current">
+              <span class="appearance-current-dot" aria-hidden="true"></span>
+              <div class="appearance-current-text">
+                <strong id="settings-theme-label">Core · cyan</strong>
+                <span id="settings-theme-mode">Following the task domain</span>
+              </div>
+            </div>
+            <label class="check-row">
+              <input id="settings-dynamic-themes" type="checkbox" checked />
+              <span><strong>Dynamic domain colors</strong> — let the agent recolor the UI for the task (blue for defensive security, red for offensive, green for engineering, pink for creative). Off: always the default cyan unless a custom accent is set.</span>
+            </label>
+            <div id="settings-theme-palette" class="theme-palette" aria-label="Available domain colors"></div>
+            <div class="field">
+              <span>Custom accent color</span>
+              <div class="appearance-color-row">
+                <input id="settings-custom-color" type="color" value="#00e5ff" aria-label="Custom accent color picker" />
+                <input id="settings-custom-color-hex" type="text" maxlength="7" placeholder="#00e5ff" aria-label="Custom accent hex color" spellcheck="false" autocomplete="off" />
+                <button id="settings-custom-color-clear" type="button" class="btn ghost sm">Use default</button>
+              </div>
+              <p class="appearance-hint">Pick any color for every chat. A custom accent overrides dynamic colors until you clear it.</p>
+            </div>
+            <div id="settings-appearance-status" class="muted small appearance-status" role="status" aria-live="polite"></div>
+          </div>
+
+          <div class="settings-section-label">Models &amp; automation</div>
+          <div class="card">
+            <div class="card-head">
+              <h2>// MODEL QUOTAS &amp; AUTO-ROUTING</h2>
+              <button id="settings-refresh-quota-btn" type="button" class="btn ghost sm">↻ Refresh</button>
+            </div>
+            <p class="muted small">Tracks live usage windows across every KB harness and defaults new chats to the strongest available model (Opus 5.5 or best equivalent).</p>
+            <label class="check-row">
+              <input id="settings-auto-select" type="checkbox" checked />
+              <span><strong>Auto-select best available model &amp; harness</strong> on new chats</span>
+            </label>
+            <div id="settings-quota-summary" class="quota-board"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>// AUTO-RESUME ON QUOTA REFRESH</h2>
+              <button id="refresh-resume-queue-btn" type="button" class="btn ghost sm">↻ Refresh</button>
+            </div>
+            <p class="muted small">Automatically resumes quota-paused long-running tasks once tokens refresh (e.g., overnight). Zero LLM tokens while waiting; capped retries; never auto-pushes.</p>
+            <label class="check-row">
+              <input id="settings-auto-resume" type="checkbox" checked />
+              <span><strong>Automatically resume quota-paused chats</strong> when tokens reset</span>
+            </label>
+            <label class="check-row">
+              <input id="settings-quota-fallback" type="checkbox" checked />
+              <span><strong>Keep going on a stand-in</strong> when an agent is out for over 20 minutes: the best eligible agent for the job continues it, then the chat returns to its own agent after the reset. Code can go to any capable model (including zero-retention free ones); knowledge-base work only to flagship or strong models; never to a model that may train on prompts.</span>
+            </label>
+            <label class="check-row">
+              <input id="settings-parallel" type="checkbox" checked />
+              <span><strong>Parallel chats</strong>: several chats can write in the same workspace at once. Each file is claimed by the chat that edits it first; another chat that needs it waits, then is told to work elsewhere. Git commits go one at a time, and only by path. Off: one writing chat per workspace, others queue.</span>
+            </label>
+            <div class="inline-form" style="margin-top:8px">
+              <label class="field" style="flex:1;margin:0">
+                <span>Max auto-resume attempts per chat (1–10)</span>
+                <input id="settings-auto-resume-max" type="number" min="1" max="10" value="4" />
+              </label>
+              <button id="save-auto-resume-btn" type="button" class="btn primary sm" style="align-self:flex-end">Save</button>
+            </div>
+            <div id="resume-queue-list" class="resume-queue-list"></div>
+          </div>
+          <div class="card hidden" id="billing-card">
+            <div class="card-head">
+              <h2>// API KEY BILLING</h2>
+            </div>
+            <p class="muted small">Whether an API key is free tier or pay-as-you-go changes what it can do and how it's ranked. Google has no call that reports it, so <strong>Auto</strong> learns it the first time a free-tier limit is hit. Free-tier keys are never picked automatically: they have small daily limits and Google may use free-tier prompts to improve its products.</p>
+            <div id="billing-list"></div>
+          </div>
+
+          <div class="settings-section-label">Agent &amp; workspace</div>
+          <div class="card">
+            <div class="card-head">
+              <h2>// AGENT NAME &amp; WAKE-WORD</h2>
+            </div>
+            <p class="muted small">Give all your agents one universal name (model-agnostic — works across every adapter and syncs to <code>core/state.md</code> for local CLIs &amp; future voice activation).</p>
+            <label class="field">
+              <span>Agent name</span>
+              <input id="settings-agent-name" type="text" maxlength="60" placeholder="e.g. KB Assistant, Atlas" />
+            </label>
+            <label class="field">
+              <span>Optional aliases / voice wake phrases (comma-separated)</span>
+              <input id="settings-agent-aliases" type="text" placeholder="e.g. Hey Assistant, KBA" />
+            </label>
+            <button id="save-persona-btn" type="button" class="btn primary sm">Save Agent Name</button>
+            <div id="settings-persona-msg" class="alert ok hidden"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>// ADAPTER REGISTRY</h2>
+            </div>
+            <p class="muted small">Enable/disable detected harnesses or describe custom adapters for your agent to build against <code>core/harness/adapters/base.py</code>.</p>
+            <div id="settings-adapters-list" class="check-grid"></div>
+            <label class="field">
+              <span>Other — custom adapter request</span>
+              <textarea id="settings-other-note" rows="2" placeholder="Describe another CLI/API adapter you want built..."></textarea>
+            </label>
+            <div class="btn-row">
+              <button id="save-adapters-btn" type="button" class="btn primary">Save Adapter Settings</button>
+              <button id="build-custom-adapter-btn" type="button" class="btn ghost">Ask Agent to Build Custom Adapter</button>
+            </div>
+            <div id="settings-adapters-msg" class="alert ok hidden"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>// ALLOWLISTED WORKSPACES</h2>
+            </div>
+            <div id="workspaces-list" class="ws-list"></div>
+            <form id="add-workspace-form" class="stack-form">
+              <input id="ws-name" type="text" placeholder="Workspace name (e.g. my_app)" required />
+              <input id="ws-path" type="text" placeholder="Absolute path (e.g. ~/tools/my_app)" required />
+              <label class="check-row">
+                <input id="ws-create" type="checkbox" />
+                <span>Create folder if inside app_workspace</span>
+              </label>
+              <button type="submit" class="btn primary sm">Add Workspace</button>
+            </form>
+            <div id="ws-msg" class="alert hidden"></div>
+          </div>
+
+          <div class="settings-section-label">System &amp; security</div>
+          <div class="card">
+            <div class="card-head">
+              <h2>// NETWORK (TAILSCALE) &amp; SERVICE</h2>
+              <div class="btn-row" style="margin:0">
+                <button id="restart-server-btn" type="button" class="btn ghost sm" title="Gracefully restart the backend server in-place">↻ Restart Server</button>
+                <span class="muted small live-sync-note"><span class="pulse-dot"></span> Live</span>
+              </div>
+            </div>
+            <div id="settings-system-cards" class="sys-cards">
+              <div class="loading-row"><span class="spinner"></span> Checking Tailscale &amp; host service...</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>// BACKUP &amp; MIGRATION (EXPORT / IMPORT)</h2>
+            </div>
+            <p class="muted small">Export your entire KB (auth, sessions DB, settings, voice keys, wiki, and skills) as a portable <code>.tar.gz</code> bundle to restore onto a new macOS, Linux, or Docker install.</p>
+            <div style="display:grid;gap:6px;margin:8px 0">
+              <label class="check-row"><input id="exp-inc-config" type="checkbox" checked /><span>Auth, sessions DB &amp; harness settings</span></label>
+              <label class="check-row"><input id="exp-inc-voice" type="checkbox" checked /><span>Voice API keys &amp; custom voice profiles (<code>livekit.json</code>)</span></label>
+              <label class="check-row"><input id="exp-inc-kb" type="checkbox" checked /><span>Full knowledgebase (<code>wiki/</code>, <code>skills/</code>, identity &amp; state)</span></label>
+            </div>
+            <div class="btn-row">
+              <button id="backup-export-btn" type="button" class="btn primary sm">Export Full KB (.tar.gz)</button>
+            </div>
+            <hr class="sep" />
+            <div class="muted small" style="margin-bottom:6px">Restore from an existing backup archive:</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input id="backup-import-file" type="file" accept=".tar.gz,.tgz,application/gzip" />
+              <button id="backup-import-btn" type="button" class="btn ghost sm">Import Backup</button>
+            </div>
+            <div id="backup-import-result" style="margin-top:10px"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>// SECURITY &amp; SESSIONS</h2>
+            </div>
+            <div id="totp-section"></div>
+            <hr class="sep" />
+            <button id="logout-all-btn" type="button" class="btn danger">Sign Out All Devices</button>
+          </div>
+        </div>
+      </section>
+      <!-- TERMINAL VIEW (dockable) -->
+      <section id="tab-terminal" class="view terminal-view" aria-label="Interactive terminal">
+        <div class="terminal-head">
+          <div class="terminal-head-left">
+            <select id="terminal-ws-select" aria-label="Terminal workspace"></select>
+            <span id="terminal-status-pill" class="pill small">idle</span>
+          </div>
+          <div class="terminal-head-actions">
+            <button id="terminal-reconnect-btn" type="button" class="btn ghost sm">Reconnect</button>
+            <button id="terminal-clear-btn" type="button" class="btn ghost sm">Clear</button>
+          </div>
+        </div>
+        <div id="terminal-mount" class="terminal-mount"></div>
+      </section>
+
+      <!-- VOICE VIEW (built by voice.js) -->
+      <section id="tab-voice" class="view voice-view" aria-label="KB assistant voice"></section>
+
+      <!-- COMMAND VIEW (built by ops.js) -->
+      <section id="tab-ops" class="view ops-view" aria-label="Command center: running agents and processes"></section>
+    </main>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="mobile-tabs" aria-label="Mobile views">
+      <!-- Shown first when assistant voice is set up (body.voice-first, mobile_nav.js); Tasks moves to More. -->
+      <button type="button" class="tab voice-first-tab" data-tab="voice">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4"/></svg>
+        <span>Assistant</span>
+      </button>
+      <button type="button" class="tab active" data-tab="chat">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>Chat</span>
+      </button>
+      <button type="button" class="tab" data-tab="kb">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+        <span>Files</span>
+      </button>
+      <button type="button" class="tab" data-tab="ops">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>
+        <span>Ops</span>
+      </button>
+      <button type="button" class="tab" data-tab="tasks">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <span>Tasks</span>
+      </button>
+      <button type="button" class="tab more-tab" id="mobile-more-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobile-more-sheet">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>
+        <span>More</span>
+      </button>
+    </nav>
+    <div id="mobile-more-backdrop" class="more-backdrop hidden"></div>
+    <div id="mobile-more-sheet" class="more-sheet hidden" role="dialog" aria-modal="true" aria-label="More views">
+      <div class="more-grip" aria-hidden="true"></div>
+      <div class="more-list">
+        <button type="button" class="tab more-item" data-tab="terminal">
+          <span class="more-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></span>
+          <span class="more-text"><strong>Terminal</strong><small>Shell on this machine</small></span>
+          <span class="more-chev" aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="tab more-item more-voice" data-tab="voice">
+          <span class="more-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4"/></svg></span>
+          <span class="more-text"><strong>Voice</strong><small>Talk to the assistant, wake word</small></span>
+          <span class="more-chev" aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="tab more-item more-tasks" data-tab="tasks">
+          <span class="more-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+          <span class="more-text"><strong>Tasks</strong><small>The open work, as a board</small></span>
+          <span class="more-chev" aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="tab more-item" data-tab="health">
+          <span class="more-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>
+          <span class="more-text"><strong>Health &amp; Git</strong><small>Integrity, commits, maintenance</small></span>
+          <span class="more-chev" aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="tab more-item" data-tab="settings">
+          <span class="more-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+          <span class="more-text"><strong>Settings</strong><small>Appearance, models, devices</small></span>
+          <span class="more-chev" aria-hidden="true">›</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Model, Harness, Workspace & Live Usage Windows Sheet -->
+  <div id="model-sheet-backdrop" class="sheet-backdrop hidden"></div>
+  <section id="model-sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="model-sheet-title">
+    <div class="sheet-grabber mobile-only" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <div>
+        <h2 id="model-sheet-title" class="sheet-title">MODEL, HARNESS &amp; QUOTAS</h2>
+        <div class="muted small">Live usage windows across all enabled KB harnesses</div>
+      </div>
+      <div class="sheet-head-actions">
+        <button id="refresh-quota-btn" type="button" class="btn ghost sm" title="Refresh live usage windows">↻ Refresh</button>
+        <button id="close-sheet-btn" type="button" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+    </div>
+
+    <div class="sheet-body">
+      <!-- Auto-Select Hero Banner -->
+      <div id="auto-rec-card" class="auto-rec-card">
+        <div class="auto-rec-top">
+          <div>
+            <div class="auto-rec-kicker">⚡ SMART AUTO-SELECT</div>
+            <div id="auto-rec-title" class="auto-rec-title">Checking usage windows...</div>
+          </div>
+          <button id="apply-auto-btn" type="button" class="btn primary sm">Use Best</button>
+        </div>
+        <div id="auto-rec-reason" class="muted small"></div>
+        <div id="preset-bar" class="preset-bar"></div>
+      </div>
+
+      <!-- Model-First Catalog -->
+      <div class="sheet-section">
+        <div class="sheet-section-title">MODELS &amp; EFFORT</div>
+        <div id="model-catalog-grid" class="model-catalog"></div>
+        <details id="older-models-details" class="catalog-more hidden">
+          <summary id="older-models-summary">OLDER &amp; EXTRA MODELS</summary>
+          <div id="model-catalog-older" class="model-catalog"></div>
+        </details>
+      </div>
+
+      <!-- Live Usage Windows -->
+      <div class="sheet-section">
+        <div class="sheet-section-title">LIVE USAGE WINDOWS</div>
+        <div id="quota-windows-grid" class="quota-board"></div>
+      </div>
+
+      <!-- Manual Overrides & Session Context -->
+      <details class="sheet-section sheet-details">
+        <summary class="sheet-section-title">SESSION CONTROLS (MANUAL OVERRIDE)</summary>
+        <div class="sheet-form-grid">
+          <label class="field">
+            <span>Harness</span>
+            <select id="ctrl-adapter" aria-label="Harness adapter"></select>
+          </label>
+          <label class="field">
+            <span>Model</span>
+            <select id="ctrl-model" aria-label="Model"></select>
+          </label>
+          <label class="field">
+            <span>Workspace</span>
+            <select id="ctrl-workspace" aria-label="Workspace"></select>
+          </label>
+          <label class="field">
+            <span>Permission Mode</span>
+            <select id="ctrl-mode" aria-label="Permission mode">
+              <option value="plan">Plan (read-only)</option>
+              <option value="edit" selected>Edit (default)</option>
+              <option value="auto">Auto (full tools)</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Write Scope (optional — allows parallel chats on disjoint paths)</span>
+          <input id="ctrl-scope" type="text" placeholder="e.g. wiki/cooking, core/harness" />
+        </label>
+        <div class="muted small">Push guardrail is always <strong>ON</strong> unless you explicitly authorize a push in your message.</div>
+      </details>
+    </div>
+  </section>
+
+  <!-- Rewind Checkpoint Modal -->
+  <div id="rewind-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Rewind conversation">
+    <div class="modal-card">
+      <div class="card-head">
+        <h2>// REWIND CONVERSATION</h2>
+        <button id="rewind-close-btn" type="button" class="btn ghost sm">✕</button>
+      </div>
+      <p id="rewind-desc" class="muted small">Rewind removes this message and everything after it, placing the prompt back into your composer so you can edit and re-run.</p>
+      <div id="rewind-ckpt-info" class="alert ok hidden"></div>
+      <div class="btn-row" style="margin-top:14px">
+        <button id="rewind-chat-only-btn" type="button" class="btn ghost">Rewind Chat Only</button>
+        <button id="rewind-with-files-btn" type="button" class="btn primary hidden">Rewind Chat + Restore Files</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Workspace Diff Modal -->
+  <div id="diff-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Workspace diff">
+    <div class="modal-card modal-wide">
+      <div class="card-head">
+        <h2 id="diff-modal-title">// WORKSPACE DIFF</h2>
+        <div class="btn-row" style="margin:0">
+          <button id="diff-refresh-btn" type="button" class="btn ghost sm">Refresh</button>
+          <button id="diff-close-btn" type="button" class="btn ghost sm">✕</button>
+        </div>
+      </div>
+      <div id="diff-files-bar" class="meta-row" style="margin-bottom:10px"></div>
+      <pre id="diff-content" class="diff-viewer"></pre>
+    </div>
+  </div>
+
+
+  <script src="/static/vim_editor.js?v=20261217n"></script>
+  <script src="/static/terminal.js?v=20261217n"></script>
+  <script src="/static/dock.js?v=20261217n"></script>
+  <script src="/static/complete.js?v=20261217n"></script>
+  <script src="/static/theme.js?v=20261217n"></script>
+  <script src="/static/mobile_nav.js?v=20261219c"></script>
+  <script src="/static/app.js?v=20261222g"></script>
+  <script src="/static/wake_local.js?v=20261221a"></script>
+  <script src="/static/voice.js?v=20261222b"></script>
+  <script src="/static/live.js?v=20261222c"></script>
+  <script src="/static/ops.js?v=20261217n"></script>
+</body>
+</html>

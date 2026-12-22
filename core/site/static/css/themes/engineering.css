@@ -1,0 +1,16 @@
+/* Engineering: terminal green on a circuit grid. Code glyph: </> */
+[data-theme="engineering"] {
+  --accent: #39ff88;
+  --accent-2: #00e5ff;
+  --accent-text: #6dffa6;
+  --link: #7dffb0;
+  --border: #1b2c25;
+  --glow: 0 0 4px rgba(57, 255, 136, .55), 0 0 18px rgba(57, 255, 136, .22);
+  --pattern:
+    linear-gradient(rgba(57, 255, 136, .035) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, rgba(57, 255, 136, .035) 1px, transparent 1px) 0 0 / 28px 28px,
+    radial-gradient(circle at 14px 14px, rgba(57, 255, 136, .09) 1.4px, transparent 2px) 0 0 / 56px 56px;
+}
+[data-theme="engineering"] .content pre::before {
+  content: "●  ●  ●"; display: block; font-size: 9px; letter-spacing: 1px; color: #3b4a44; margin: -4px 0 8px;
+}

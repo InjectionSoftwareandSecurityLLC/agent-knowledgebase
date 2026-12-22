@@ -1,0 +1,10 @@
+/* Core and system pages: neutral cyan on a faint dot matrix. */
+[data-theme="core"] {
+  --accent: #00e5ff;
+  --accent-2: #ff2bd6;
+  --accent-text: #5ee9ff;
+  --link: #6eeaff;
+  --pattern:
+    radial-gradient(circle, rgba(0, 229, 255, .07) 1px, transparent 1.5px) 0 0 / 22px 22px,
+    radial-gradient(ellipse at 50% -10%, rgba(0, 229, 255, .08), transparent 55%);
+}

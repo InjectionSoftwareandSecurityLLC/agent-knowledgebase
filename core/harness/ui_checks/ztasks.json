@@ -1,0 +1,66 @@
+[
+ {
+  "name": "tasks: open the Tasks view alone",
+  "eval": "(KBDock.applyPreset('Chat'), KBDock.show('tasks'), KBDock.isVisible('tasks'))",
+  "expect": true
+ },
+ {
+  "name": "tasks: core/tasks.md renders as a board of sections and cards",
+  "wait": "document.querySelectorAll('#tasks-body .tb-sec').length > 2 && document.querySelectorAll('#tasks-body .tb-card').length > 3 && !!document.querySelector('#tasks-body .tb-summary')",
+  "timeout": 10
+ },
+ {
+  "name": "tasks: Done and Parked sections start collapsed",
+  "eval": "[...document.querySelectorAll('#tasks-body .tb-sec')].filter(s => /^(done|parked)/i.test(s.querySelector('.tb-sec-title').textContent)).every(s => !s.open)",
+  "expect": true
+ },
+ {
+  "name": "tasks: nothing runs past the view's right edge",
+  "eval": "(() => { const W = document.getElementById('tab-tasks').getBoundingClientRect().right; return [...document.querySelectorAll('#tab-tasks .card')].every(c => c.getBoundingClientRect().right <= W + 1); })()",
+  "expect": true
+ },
+ {
+  "screenshot": "t01_board.png"
+ },
+ {
+  "name": "tasks: the Waiting filter hides cards with nothing waiting",
+  "eval": "(() => { document.querySelector('#tasks-body .tb-chip[data-filter=\"waiting\"]').click(); const cards = [...document.querySelectorAll('#tasks-body .tb-card')]; const shown = cards.filter(c => !c.classList.contains('hidden')); return shown.length > 0 && shown.length < cards.length && shown.every(c => c.dataset.statuses.includes('waiting')); })()",
+  "expect": true
+ },
+ {
+  "name": "tasks: back to All",
+  "eval": "(document.querySelector('#tasks-body .tb-chip[data-filter=\"all\"]').click(), document.querySelectorAll('#tasks-body .tb-card.hidden').length)",
+  "expect": 0
+ },
+ {
+  "name": "files: open the Files view",
+  "eval": "(KBDock.show('kb'), KBDock.isVisible('kb'))",
+  "expect": true
+ },
+ {
+  "name": "files: folders have an SVG icon, files a type badge",
+  "wait": "!!document.querySelector('#kb-tree .file-ico.fi-dir svg') && !!document.querySelector('#kb-tree .file-ico.fi-badge .fi-label')",
+  "timeout": 10
+ },
+ {
+  "name": "files: into core/harness/static (many file types)",
+  "eval": "(() => { const go = (n) => [...document.querySelectorAll('#kb-tree .tree-link')].find(b => b.textContent.trim() === n); const c = go('core'); if (c) c.click(); return !!c || !!go('harness') || !!go('static'); })()",
+  "expect": true
+ },
+ {
+  "wait": "[...document.querySelectorAll('#kb-tree .tree-link')].some(b => ['harness', 'static'].includes(b.textContent.trim()))",
+  "timeout": 10
+ },
+ {
+  "eval": "(([...document.querySelectorAll('#kb-tree .tree-link')].find(b => b.textContent.trim() === 'harness') || {click() {}}).click(), true)",
+  "expect": true
+ },
+ {
+  "name": "files: Python files get a PY badge",
+  "wait": "[...document.querySelectorAll('#kb-tree .file-ico.fi-py')].some(e => e.textContent.trim() === 'PY')",
+  "timeout": 10
+ },
+ {
+  "screenshot": "t02_files.png"
+ }
+]

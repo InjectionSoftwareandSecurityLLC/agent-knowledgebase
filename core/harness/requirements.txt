@@ -1,0 +1,8 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.32,<1
+python-multipart>=0.0.12,<1
+markdown-it-py>=3.0,<5
+mdit-py-plugins>=0.4,<1
+Pygments>=2.18,<3
+PyYAML>=6.0,<7
+segno>=1.6,<2

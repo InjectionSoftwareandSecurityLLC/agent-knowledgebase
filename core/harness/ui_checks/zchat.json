@@ -1,0 +1,58 @@
+[
+ {
+  "name": "chat: back to a single Chat pane",
+  "eval": "(KBDock.applyPreset('Chat'), KBDock.isVisible('chat'))",
+  "expect": true
+ },
+ {
+  "name": "chat: send a prompt (fake claude replays a 2-tool turn)",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'what is in the file?'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })()",
+  "expect": true
+ },
+ {
+  "name": "chat: final reply arrives",
+  "wait": "(() => { const m = [...document.querySelectorAll('#chat-messages .msg')].pop(); return !document.getElementById('inline-live-msg') && !!m && m.classList.contains('assistant') && !m.classList.contains('streaming') && m.textContent.includes('FINAL ANSWER'); })()",
+  "timeout": 20
+ },
+ {
+  "name": "chat: reply body is only the final answer",
+  "eval": "(() => { const m = [...document.querySelectorAll('#chat-messages .msg.assistant')].pop(); return m.querySelector('.msg-md').textContent.trim(); })()",
+  "expect": "FINAL ANSWER: the file says hello."
+ },
+ {
+  "name": "chat: narration is in the work log, in order",
+  "eval": "(() => { const m = [...document.querySelectorAll('#chat-messages .msg.assistant')].pop(); return [...m.querySelectorAll('.activity-list .act-note')].map(n => n.textContent.replace('// note', '').trim()); })()",
+  "expect": [
+   "I'll look at the files first.",
+   "Found one file; reading it now."
+  ]
+ },
+ {
+  "name": "chat: work log is collapsed on the finished reply",
+  "eval": "[...document.querySelectorAll('#chat-messages .msg.assistant')].pop().querySelector('.activity-drawer').open",
+  "expect": false
+ },
+ {
+  "name": "chat: work log summary counts steps and notes",
+  "eval": "[...document.querySelectorAll('#chat-messages .msg.assistant')].pop().querySelector('.activity-drawer > summary').textContent.includes('2 steps \u00b7 2 notes')",
+  "expect": true
+ },
+ {
+  "screenshot": "c01_chat.png"
+ },
+ {
+  "name": "quota: a 5-hour-limit error",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'QUOTA-HIT check'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })()",
+  "expect": true
+ },
+ {
+  "name": "quota: retry scheduled for the stated reset, in local time",
+  "wait": "(() => { const m = [...document.querySelectorAll('#chat-messages .msg.assistant:not(.streaming)')].pop(); return !!m && /Auto-resume scheduled\\*?\\*? for (today|tomorrow) 10:20 AM/.test(m.textContent) && m.textContent.includes('reset time from the provider'); })()",
+  "timeout": 15
+ },
+ {
+  "name": "quota: cancel the scheduled retry",
+  "eval": "fetch('/api/sessions/' + KBApp.currentSessionId() + '/auto-resume', {method: 'DELETE', credentials: 'same-origin', headers: {'X-CSRF-Token': KBApp.csrf()}}).then(r => r.status)",
+  "expect": 200
+ }
+]

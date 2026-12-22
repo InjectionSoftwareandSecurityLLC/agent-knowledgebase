@@ -1,0 +1,234 @@
+/* KB// Cyber-Instrument & Hacker Aesthetic Layer (Neon Borders, HUD Artifacts & Grid BG)
+ * Dynamically follows var(--accent) / var(--accent-rgb) across every domain theme.
+ * Standalone stylesheet injected by server.py — remove one line in server.py to revert cleanly. */
+
+/* ==========================================================================
+   1. HACKER AESTHETIC BACKGROUND: TACTICAL CYBER-GRID + MICRO-SCANLINES
+   ========================================================================== */
+.app-shell {
+  background-color: var(--bg);
+  background-image:
+    /* Top ambient neon horizon bloom */
+    radial-gradient(960px 420px at 50% -140px, rgba(var(--accent-rgb), 0.13), transparent 68%),
+    /* Subtle bottom-right counter-glow */
+    radial-gradient(640px 380px at 96% 104%, rgba(var(--accent-rgb), 0.065), transparent 65%),
+    /* Major tactical grid (140px) */
+    linear-gradient(rgba(var(--accent-rgb), 0.075) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--accent-rgb), 0.075) 1px, transparent 1px),
+    /* Minor cyber micro-grid (28px) */
+    linear-gradient(rgba(var(--accent-rgb), 0.032) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--accent-rgb), 0.032) 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    100% 100%,
+    140px 140px,
+    140px 140px,
+    28px 28px,
+    28px 28px;
+  background-position: 0 0, 0 0, -1px -1px, -1px -1px, -1px -1px, -1px -1px;
+}
+
+/* Ultra-subtle CRT micro-scanline film over the deck (pointer-events: none; preserves legibility) */
+.app-shell::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 90;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.018) 0px,
+    rgba(255, 255, 255, 0.018) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  opacity: 0.7;
+}
+
+/* ==========================================================================
+   2. LUMINOUS HEADER, SIDEBAR & PANE BORDERS
+   ========================================================================== */
+.topbar,
+.m-nav {
+  border-bottom: 1px solid rgba(var(--accent-rgb), 0.28) !important;
+  box-shadow:
+    0 1px 0 rgba(var(--accent-rgb), 0.12),
+    0 6px 24px rgba(0, 0, 0, 0.42);
+}
+
+.topbar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(var(--accent-rgb), 0.65) 22%,
+    rgba(var(--accent-rgb), 0.9) 50%,
+    rgba(var(--accent-rgb), 0.65) 78%,
+    transparent 100%
+  );
+  opacity: 0.75;
+}
+
+.topbar .brand {
+  text-shadow: 0 0 14px rgba(var(--accent-rgb), 0.35);
+}
+
+.topbar .tab.active,
+.mobile-tabs .tab.active {
+  text-shadow: 0 0 10px rgba(var(--accent-rgb), 0.45);
+}
+
+.drawer,
+.s-sidebar {
+  border-right: 1px solid rgba(var(--accent-rgb), 0.22) !important;
+  box-shadow: inset -1px 0 0 rgba(var(--accent-rgb), 0.08);
+}
+
+/* Focused dock pane gets a crisp neon perimeter */
+.dock-pane.focused {
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.36);
+}
+
+.dock-pane-head {
+  border-bottom: 1px solid rgba(var(--accent-rgb), 0.22);
+}
+
+/* ==========================================================================
+   3. NEON CARDS (CLEAN ROUNDED CORNERS — NO CLIPPED SQUARE BRACKETS)
+   ========================================================================== */
+.card,
+#tab-settings.s-enhanced .card,
+#tab-settings.s-enhanced .kb-p5-card,
+#tab-ops .ops-card,
+#tab-health .card {
+  position: relative;
+  box-sizing: border-box;
+  background-clip: padding-box;
+  border-color: rgba(var(--accent-rgb), 0.24) !important;
+  background-image:
+    linear-gradient(180deg, color-mix(in srgb, var(--surface) 93%, var(--accent) 7%), rgba(9, 14, 26, 0.94)) !important;
+  background-repeat: no-repeat !important;
+  background-size: 100% 100% !important;
+  background-position: 0 0 !important;
+  box-shadow:
+    0 0 0 1px rgba(var(--accent-rgb), 0.06),
+    0 10px 30px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(var(--accent-rgb), 0.16) !important;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.card:hover,
+#tab-settings.s-enhanced .card:hover,
+#tab-settings.s-enhanced .kb-p5-card:hover,
+#tab-ops .ops-card:hover,
+#tab-health .card:hover {
+  border-color: rgba(var(--accent-rgb), 0.44) !important;
+  box-shadow:
+    0 0 0 1px rgba(var(--accent-rgb), 0.12),
+    0 0 22px rgba(var(--accent-rgb), 0.1),
+    0 10px 32px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(var(--accent-rgb), 0.24) !important;
+}
+
+/* ==========================================================================
+   4. CHAT COMPOSER, MESSAGES, CODE BLOCKS & ACTIVE ROWS
+   ========================================================================== */
+.composer-card {
+  border: 1px solid rgba(var(--accent-rgb), 0.3) !important;
+  box-shadow:
+    0 12px 36px rgba(0, 0, 0, 0.54),
+    0 0 0 1px rgba(var(--accent-rgb), 0.09),
+    inset 0 1px 0 rgba(var(--accent-rgb), 0.18) !important;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.composer-card:focus-within {
+  border-color: rgba(var(--accent-rgb), 0.72) !important;
+  box-shadow:
+    0 12px 36px rgba(0, 0, 0, 0.56),
+    0 0 0 1px rgba(var(--accent-rgb), 0.25),
+    0 0 24px rgba(var(--accent-rgb), 0.18),
+    inset 0 1px 0 rgba(var(--accent-rgb), 0.3) !important;
+}
+
+.sess-item.active {
+  border-color: rgba(var(--accent-rgb), 0.46) !important;
+  box-shadow:
+    inset 3px 0 0 var(--accent),
+    0 0 16px rgba(var(--accent-rgb), 0.12);
+}
+
+.s-nav-item.active {
+  border-color: rgba(var(--accent-rgb), 0.5) !important;
+  box-shadow:
+    inset 2.5px 0 0 var(--accent),
+    0 0 16px rgba(var(--accent-rgb), 0.14);
+}
+
+.msg.assistant {
+  border-left: 2px solid rgba(var(--accent-rgb), 0.42);
+}
+
+.msg pre,
+#tab-health .console {
+  border: 1px solid rgba(var(--accent-rgb), 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(var(--accent-rgb), 0.16),
+    0 4px 16px rgba(0, 0, 0, 0.34);
+}
+
+/* ==========================================================================
+   5. NEON TELEMETRY: METRICS, PILLS, BUTTONS & STATUS READOUTS
+   ========================================================================== */
+#tab-health .metric,
+#tab-ops .ops-stat.active,
+.ctx-pill.model-trigger,
+.settings-active-theme {
+  border-color: rgba(var(--accent-rgb), 0.3) !important;
+  box-shadow: inset 0 1px 0 rgba(var(--accent-rgb), 0.14);
+}
+
+#tab-health .metric-val,
+#tab-ops .ops-stat.active b {
+  text-shadow: 0 0 14px rgba(var(--accent-rgb), 0.42);
+}
+
+.btn.primary {
+  box-shadow:
+    0 0 0 1px rgba(var(--accent-rgb), 0.4),
+    0 0 16px rgba(var(--accent-rgb), 0.22);
+}
+
+.btn.primary:hover:not(:disabled) {
+  box-shadow:
+    0 0 0 1px rgba(var(--accent-rgb), 0.72),
+    0 0 22px rgba(var(--accent-rgb), 0.38);
+}
+
+.s-cat-head {
+  border-bottom: 1px solid rgba(var(--accent-rgb), 0.26) !important;
+}
+
+.s-cat-head h2,
+.s-sidebar-title,
+#tab-ops .ops-head h2 {
+  text-shadow: 0 0 14px rgba(var(--accent-rgb), 0.28);
+}
+
+/* Subtle neon accent bar along the top of the mobile tab bar */
+.mobile-tabs {
+  border-top: 1px solid rgba(var(--accent-rgb), 0.28) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .composer-card {
+    transition: none !important;
+  }
+}

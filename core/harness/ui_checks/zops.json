@@ -1,0 +1,83 @@
+[
+ {
+  "name": "ops: open the Command view",
+  "eval": "(KBDock.applyPreset(innerWidth < 820 ? 'Command / Chat' : 'Chat | Command'), KBDock.isVisible('ops'))",
+  "expect": true
+ },
+ {
+  "name": "ops: idle shows the empty state",
+  "wait": "!!document.querySelector('#tab-ops .ops-empty')",
+  "timeout": 8
+ },
+ {
+  "name": "ops: start a slow turn with a subagent",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'SLOW-OPS check'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })()",
+  "expect": true
+ },
+ {
+  "name": "ops: the turn appears as a live card",
+  "wait": "!!document.querySelector('#tab-ops .ops-card .ops-live')",
+  "timeout": 10
+ },
+ {
+  "name": "ops: the subagent and its child step are listed",
+  "wait": "(() => { const s = document.querySelector('#tab-ops .ops-sub'); return !!s && s.textContent.includes('survey files') && s.textContent.includes('sleep 30'); })()",
+  "timeout": 10
+ },
+ {
+  "name": "ops: the CLI process is in the tree",
+  "wait": "[...document.querySelectorAll('#tab-ops .ops-card .ops-cmd')].some(e => e.textContent.includes('fake_claude'))",
+  "timeout": 10
+ },
+ {
+  "name": "ops: the card says where it runs, what was asked, and each process's folder",
+  "wait": "(() => { const c = document.querySelector('#tab-ops .ops-card'); const w = c && c.querySelector('.ops-where'); const a = c && c.querySelector('.ops-ask'); return !!w && /WHERE/i.test(w.textContent) && w.textContent.includes('/') && !!a && a.textContent.includes('SLOW-OPS') && !!c.querySelector('.ops-cwd'); })()",
+  "timeout": 10
+ },
+ {
+  "name": "ops: a subagent with no model passed is flagged",
+  "wait": "[...document.querySelectorAll('#tab-ops .ops-chip.warn')].some(e => /inherits lead model/.test(e.textContent))",
+  "timeout": 10
+ },
+ {
+  "screenshot": "o01_command.png"
+ },
+ {
+  "name": "ops: stop the turn from the card",
+  "eval": "(() => { window.confirm = () => true; const b = [...document.querySelectorAll('#tab-ops .ops-card .ops-btn')].find(b => /stop turn/i.test(b.textContent)); b.click(); return true; })()",
+  "expect": true
+ },
+ {
+  "name": "ops: the card goes away once stopped",
+  "wait": "!document.querySelector('#tab-ops .ops-card .ops-live')",
+  "timeout": 15
+ },
+ {
+  "name": "scroll: chat alone, padded so it overflows, scrolled to newest",
+  "eval": "(() => { KBDock.applyPreset('Chat'); const b = document.getElementById('chat-messages'); const f = document.createElement('div'); f.id = 'scroll-filler'; f.style.cssText = 'height:4000px;flex:none'; b.prepend(f); b.scrollTo({top: b.scrollHeight, behavior: 'instant'}); return b.scrollHeight > b.clientHeight + 1000; })()",
+  "expect": true
+ },
+ {
+  "sleep": 0.4
+ },
+ {
+  "name": "scroll: switch away to Files and Terminal",
+  "eval": "(KBDock.applyPreset(innerWidth < 820 ? 'Files / Terminal' : 'Files | Terminal'), KBDock.isVisible('chat'))",
+  "expect": false
+ },
+ {
+  "name": "scroll: back to Chat lands on the newest message",
+  "eval": "(KBDock.applyPreset('Chat'), true)",
+  "expect": true
+ },
+ {
+  "name": "scroll: at the bottom",
+  "wait": "(() => { const b = document.getElementById('chat-messages'); return b.clientHeight > 0 && b.scrollHeight - b.scrollTop - b.clientHeight < 8; })()",
+  "timeout": 4
+ },
+ {
+  "name": "scroll: remove the filler",
+  "eval": "(document.getElementById('scroll-filler').remove(), true)",
+  "expect": true
+ }
+]

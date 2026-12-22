@@ -1,0 +1,5 @@
+.DS_Store
+.venv/
+_site/
+__pycache__/
+core/harness/static/vendor/

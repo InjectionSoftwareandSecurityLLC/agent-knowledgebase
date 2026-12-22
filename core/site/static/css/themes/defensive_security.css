@@ -1,0 +1,13 @@
+/* Defensive security: cool dark blue, calm signal grid. Blue-team / DFIR work. */
+[data-theme="defensive_security"] {
+  --accent: #4da3ff;
+  --accent-2: #7dd3fc;
+  --accent-text: #8fc7ff;
+  --link: #9dd1ff;
+  --border: #182a42;
+  --glow: 0 0 4px rgba(77, 163, 255, .55), 0 0 18px rgba(77, 163, 255, .22);
+  --pattern:
+    linear-gradient(rgba(77, 163, 255, .03) 1px, transparent 1px) 0 0 / 32px 32px,
+    radial-gradient(circle at 20% 10%, rgba(125, 211, 252, .06), transparent 42%);
+}
+[data-theme="defensive_security"] .badge.dom .glyph { color: var(--accent-2); }

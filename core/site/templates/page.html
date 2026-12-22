@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>$title · KB//</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2300e5ff' stroke-width='2'%3E%3Crect x='6' y='6' width='12' height='12' rx='1'/%3E%3Cpath d='M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="${root}static/css/base.css">
+<link rel="stylesheet" href="${root}static/css/pygments.css">
+$themes
+</head>
+<body data-theme="$theme" data-kind="$kind" data-root="$root" data-mermaid="$mermaid">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <button class="nav-toggle" aria-label="Open navigation" aria-expanded="false" data-nav-toggle>
+    <span></span><span></span><span></span>
+  </button>
+  <a class="logo" href="${root}index.html" aria-label="Home">$logo<span class="logo-text">KB<span class="slash">//</span></span></a>
+  <button class="search-open" data-search aria-label="Search (press /)">
+    <span class="prompt">kb@wiki:~$$</span><span class="placeholder">search</span><span class="caret"></span><kbd>/</kbd>
+  </button>
+</header>
+<div class="layout">
+  <nav class="sidebar" aria-label="Site">$sidebar</nav>
+  <main id="main" tabindex="-1">$body</main>
+  <aside class="aside">$aside</aside>
+</div>
+<div class="palette" role="dialog" aria-modal="true" aria-label="Search" hidden>
+  <div class="palette-box">
+    <label class="palette-input"><span class="prompt">kb@wiki:~$$ grep -i</span>
+      <input type="search" autocomplete="off" spellcheck="false" aria-label="Search the knowledgebase"></label>
+    <ol class="palette-results" role="listbox"></ol>
+    <p class="palette-help"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>↵</kbd> open <kbd>esc</kbd> close</p>
+  </div>
+</div>
+<div class="zoom" hidden><img alt=""></div>
+<script src="${root}static/js/site.js"></script>
+</body>
+</html>

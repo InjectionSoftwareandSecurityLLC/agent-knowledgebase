@@ -1,0 +1,136 @@
+[
+ {
+  "name": "complete: back to a single Chat pane",
+  "eval": "(KBDock.applyPreset('Chat'), KBDock.isVisible('chat'))",
+  "expect": true
+ },
+ {
+  "name": "complete: '/he' matches /health and /help",
+  "type": "#chat-input",
+  "text": "/he"
+ },
+ {
+  "name": "complete: slash menu shows /help",
+  "wait": "(() => { const m = document.getElementById('slash-menu'); return !m.classList.contains('hidden') && m.textContent.includes('/help'); })()",
+  "timeout": 5
+ },
+ {
+  "name": "complete: first Tab marks the top match, second Tab takes it",
+  "eval": "(() => { const t = document.getElementById('chat-input'); const tab = () => t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true})); tab(); const first = t.value; tab(); return [first, t.value]; })()",
+  "expect": [
+   "/he",
+   "/health "
+  ]
+ },
+ {
+  "name": "complete: menu closes once the command is whole",
+  "wait": "document.getElementById('slash-menu').classList.contains('hidden')",
+  "timeout": 5
+ },
+ {
+  "name": "complete: '/hel' has one match",
+  "type": "#chat-input",
+  "text": "/hel"
+ },
+ {
+  "name": "complete: Tab fills in the only match",
+  "wait": "(() => { const t = document.getElementById('chat-input'); if (document.getElementById('slash-menu').classList.contains('hidden')) return false; t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true})); return t.value === '/help '; })()",
+  "timeout": 5
+ },
+ {
+  "name": "complete: '/re' then Tab fills the shared prefix",
+  "type": "#chat-input",
+  "text": "/re"
+ },
+ {
+  "name": "complete: three /re… commands listed",
+  "wait": "document.querySelectorAll('#slash-menu .slash-item').length === 3",
+  "timeout": 5
+ },
+ {
+  "name": "complete: arrow down then Enter picks, not sends",
+  "eval": "(() => { const t = document.getElementById('chat-input'); window.__ranSlash = null; const orig = KBApp.runSlash; KBApp.runSlash = (c) => { window.__ranSlash = c; }; t.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true})); t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})); KBApp.runSlash = orig; return [window.__ranSlash, t.value]; })()",
+  "expect": [
+   "/resume",
+   ""
+  ]
+ },
+ {
+  "name": "complete: '@core/harn' completes a workspace folder",
+  "type": "#chat-input",
+  "text": "look at @core/harn"
+ },
+ {
+  "name": "complete: path menu shows harness/",
+  "wait": "(() => { const m = document.getElementById('slash-menu'); return !m.classList.contains('hidden') && [...m.querySelectorAll('.slash-cmd')].some(e => e.textContent === 'harness/'); })()",
+  "timeout": 5
+ },
+ {
+  "name": "complete: Tab takes the folder and stays open inside it",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true})); return t.value; })()",
+  "expect": "look at @core/harness/"
+ },
+ {
+  "name": "complete: folder contents listed",
+  "wait": "[...document.querySelectorAll('#slash-menu .slash-cmd')].some(e => e.textContent === 'static/')",
+  "timeout": 5
+ },
+ {
+  "name": "complete: a file inside",
+  "type": "#chat-input",
+  "text": "look at @core/harness/static/compl"
+ },
+ {
+  "name": "complete: file listed",
+  "wait": "[...document.querySelectorAll('#slash-menu .slash-cmd')].some(e => e.textContent === 'complete.js')",
+  "timeout": 5
+ },
+ {
+  "name": "complete: Tab takes the file",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true})); return t.value; })()",
+  "expect": "look at @core/harness/static/complete.js "
+ },
+ {
+  "name": "complete: plain text opens nothing",
+  "type": "#chat-input",
+  "text": "hello there"
+ },
+ {
+  "name": "complete: menu hidden for plain text",
+  "wait": "document.getElementById('slash-menu').classList.contains('hidden')",
+  "timeout": 5
+ },
+ {
+  "name": "complete: Tab on plain text is left alone",
+  "eval": "document.getElementById('chat-input').dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true}))",
+  "expect": true
+ },
+ {
+  "name": "complete: write-scope field completes paths",
+  "only": "desktop",
+  "eval": "(() => { const i = document.getElementById('ctrl-scope'); i.focus(); i.value = 'wiki, core/harn'; i.setSelectionRange(i.value.length, i.value.length); i.dispatchEvent(new Event('input', {bubbles: true})); return true; })()",
+  "expect": true
+ },
+ {
+  "name": "complete: scope menu shows harness/",
+  "only": "desktop",
+  "wait": "[...document.querySelectorAll('.complete-float .slash-cmd')].some(e => e.textContent === 'harness/')",
+  "timeout": 5
+ },
+ {
+  "name": "complete: Tab keeps the earlier scope entries",
+  "only": "desktop",
+  "eval": "(() => { const i = document.getElementById('ctrl-scope'); i.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true})); const v = i.value; i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); i.blur(); return v; })()",
+  "expect": "wiki, core/harness/"
+ },
+ {
+  "name": "complete: host folders for a new workspace",
+  "eval": "fetch('/api/fs/dirs?path=' + encodeURIComponent('~/'), {credentials: 'same-origin'}).then(r => r.json()).then(d => Array.isArray(d.dirs) && d.dirs.length > 0)",
+  "expect": true
+ },
+ {
+  "name": "complete: clear the composer",
+  "type": "#chat-input",
+  "text": ""
+ }
+]

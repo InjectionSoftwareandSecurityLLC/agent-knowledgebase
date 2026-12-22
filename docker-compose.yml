@@ -1,0 +1,27 @@
+services:
+  kb-harness:
+    build: .
+    image: agent-knowledgebase:local
+    container_name: kb-harness
+    ports:
+      # Bound strictly to host loopback so the Setup Wizard is local-only.
+      - "127.0.0.1:8787:8788"
+      # Local LiveKit WebRTC media ports (auth-free local voice).
+      # On Docker Desktop + Firefox, Firefox blocks 127.0.0.1 ICE candidates by default:
+      # set KB_LIVEKIT_NODE_IP=<your-host-LAN-IP> below so WebRTC connects over your LAN IP.
+      - "7881:7881"
+      - "7882:7882/udp"
+      # Optional direct KB Static Wiki port (also served same-origin at /wiki-site/).
+      - "127.0.0.1:8000:8000"
+    environment:
+      # Optional: set to your host LAN IP (e.g. 192.168.1.50) if using Firefox with Docker Desktop.
+      - KB_LIVEKIT_NODE_IP=${KB_LIVEKIT_NODE_IP:-}
+    volumes:
+      # Persistent auth, sessions, settings, and installed CLI credentials.
+      - kb-config:/config
+      # Optional: mount your projects directory into /workspace.
+      - ./workspace:/workspace
+    restart: unless-stopped
+
+volumes:
+  kb-config:

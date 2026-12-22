@@ -1,0 +1,9 @@
+[
+  {"name": "colab job: open Settings and verify multi-model Colab GPU card renders", "eval": "(KBDock.show('settings'), true)", "expect": true},
+  {"wait": "!!document.getElementById('settings-colab-card') && !!document.getElementById('colab-profiles-list') && !!document.getElementById('colab-job-add-toggle')", "timeout": 6},
+  {"name": "colab job: status endpoint responds with per-profile live status array", "eval": "fetch('/api/system/colab', {credentials: 'same-origin'}).then(r => r.json()).then(d => d.ok === true && typeof d.signed_in === 'boolean' && typeof d.colab_access === 'boolean' && Array.isArray(d.profiles) && d.profiles.length >= 2)", "expect": true},
+  {"wait": "document.querySelectorAll('#colab-profiles-list .colab-prof-row').length >= 2 && (document.getElementById('colab-job-pill')?.textContent || '').trim() !== 'Checking…'", "timeout": 12},
+  {"name": "colab job: card and per-model controls stay within phone viewport width", "only": "phone", "eval": "(() => { const W = document.documentElement.clientWidth; return [...document.querySelectorAll('#settings-colab-card, #settings-colab-card .colab-prof-row, #settings-colab-card .btn')].filter(e => e.offsetParent).every(e => e.getBoundingClientRect().right <= W + 1); })()", "expect": true},
+  {"name": "colab job: + Add model form toggles open and closed cleanly", "eval": "(() => { const b = document.getElementById('colab-job-add-toggle'); const f = document.getElementById('colab-add-form'); b.click(); const opened = !f.classList.contains('hidden'); b.click(); const closed = f.classList.contains('hidden'); return opened && closed; })()", "expect": true},
+  {"screenshot": "colab01_settings.png"}
+]

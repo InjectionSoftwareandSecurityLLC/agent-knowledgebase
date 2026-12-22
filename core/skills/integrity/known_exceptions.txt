@@ -1,0 +1,2 @@
+# Errors integrity_check.py accepts, one substring per line, then "  # reason".
+# Every entry waits on a decision or is a deliberate pattern; remove it once settled.

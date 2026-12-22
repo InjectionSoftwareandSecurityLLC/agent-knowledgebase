@@ -1,0 +1,12 @@
+{
+  "name": "kb-harness-pi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "KB Harness Pi package: native KB query/workflow tools (kb_search, kb_read, kb_tasks, kb_gate, kb_review, kb_journal), tool guard, and parallel-chat claims.",
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./extensions/kb-tools.mjs"
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+/* Security: red-team red, scanlines, crosshair glyph (its hover lock-on lives in base.css). */
+[data-theme="offensive_security"] {
+  --accent: #ff3b5c;
+  --accent-2: #ffb000;
+  --accent-text: #ff7a91;
+  --link: #ff8aa0;
+  --border: #2e1a20;
+  --glow: 0 0 4px rgba(255, 59, 92, .6), 0 0 18px rgba(255, 59, 92, .25);
+  --pattern:
+    repeating-linear-gradient(0deg, rgba(255, 59, 92, .035) 0 1px, transparent 1px 3px),
+    radial-gradient(circle at 85% 12%, rgba(255, 59, 92, .07), transparent 40%);
+}
