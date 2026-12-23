@@ -43,7 +43,11 @@ external: []
 **Harness-specific extras (after `setup.sh`):**
 - **Claude Code:** git push / destructive-git guardrail lives in `~/.claude/settings.json` (`PreToolUse`, matcher `Bash`, running `skills/engineering/practices/guardrails/block_dangerous_git.py --ask`).
 - **Antigravity:** mirror the git guardrail in `~/.gemini/config/hooks.json` (`PreToolUse`, matcher `run_command`, running `skills/engineering/practices/guardrails/block_dangerous_git.py --ask` — emits `force_ask` so cached permissions cannot bypass a push). Confirm `nonWorkspaceFileAccessPolicy` allows reading the KB when working in other workspaces.
-- **Pi:** if configuring a provider key (e.g. `google`), store the key in macOS Keychain (`security add-generic-password -a "$USER" -s <service> -w`) and reference it in `~/.pi/agent/auth.json` (`600`) with `"key": "!security find-generic-password -a \"$USER\" -s <service> -w"`, never plaintext. Optionally scope `enabledModels` in `~/.pi/agent/settings.json` (`600`) to working `provider/model` IDs for `Ctrl+P` cycling, then verify with `pi auth check --provider <provider>`.
+- **Pi:** if configuring a provider key (e.g. `google`), keep it in the system keystore and have `~/.pi/agent/auth.json` (`600`) read it from there, never plaintext:
+  - macOS: `security add-generic-password -a "$USER" -s <service> -w`, then `"key": "!security find-generic-password -a \"$USER\" -s <service> -w"`.
+  - Linux with a keyring (`libsecret` + `gnome-keyring`, both on Omarchy): `secret-tool store --label=<service> service <service>`, then `"key": "!secret-tool lookup service <service>"`.
+  - Docker, or a server with no unlocked keyring: save the key in the harness (Settings → adapters; `provider_keys.json`, mode 600), which passes it to Pi as an environment variable.
+  Optionally scope `enabledModels` in `~/.pi/agent/settings.json` (`600`) to working `provider/model` IDs for `Ctrl+P` cycling, then verify with `pi auth check --provider <provider>`.
 
 **Other agent tools:**
 1. Find the tool's global instructions file (e.g. Codex reads `~/.codex/AGENTS.md`). Check the tool's documentation.
@@ -57,7 +61,7 @@ external: []
 ## Decisions
 - If skills don't appear in Claude Code → check that the links resolve (`ls -L ~/.claude/skills/<name>/SKILL.md`), then start a new session.
 - If a symlinked skill in `~/.gemini/config/skills/` or `~/.pi/agent/skills/` doesn't appear → check `ls -L <skills-dir>/<name>/SKILL.md`, verify `SKILL.md` has both `name:` and `description:`, and reload or start a new session.
-- If `pi` reports `stored key did not resolve` → run `pi auth check --provider <provider>` and choose **Always Allow** if macOS Keychain prompts.
+- If `pi` reports `stored key did not resolve` → run `pi auth check --provider <provider>` and choose **Always Allow** if macOS Keychain prompts; on Linux, unlock the keyring (log in to the desktop once).
 - If OpenCode ignores the knowledgebase's rules → run `install.py --check --target opencode`, then `opencode debug agent build` in the project: nested skills should show as denied. OpenCode takes its folder from `$PWD`, so a script that starts it must set `PWD` as well as the working directory.
 - If the repository moved → rerun `setup.sh` and re-point the symlinks and pointer blocks in any other configured harnesses.
 - If unsure → grill the maintainer.

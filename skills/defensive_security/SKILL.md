@@ -2,12 +2,12 @@
 name: defensive_security
 description: >
   Defensive security and DevSecOps skills, done the maintainer's way:
-  CI/CD and supply-chain security, tool selection, host/endpoint/container/K8s/cloud
-  hardening, identity, Active Directory and zero-trust, network segmentation,
-  WAF/DNS/email protection, data protection and backups, SIEM/logging/hunting,
-  incident response/DFIR, vulnerability scanning/patching/SBOMs, threat intel,
-  AI defense, and governance/compliance. Use for blue team, DevSecOps, DFIR,
-  compliance, or securing a product you run.
+  CI/CD and supply chain, tool selection, host/endpoint/container/K8s/cloud
+  hardening, identity, Active Directory, zero-trust, network segmentation,
+  WAF/DNS/email, data protection and backups, SIEM/logging/hunting,
+  incident response, vulnerability scanning/patching/SBOMs, threat intel,
+  AI defense, and compliance. Use for blue team, DFIR, governance,
+  or securing a product you run.
 sensitivity: public
 ---
 

@@ -22,6 +22,7 @@ from ..usage import UsageMeter, add_usage, normalize_usage
 from .base import (
     CLAIMS_SCRIPT,
     STREAM_LIMIT,
+    DISK_WATCHDOG_SCRIPT,
     TOOL_GUARD_SCRIPT,
     track_process,
     BaseAdapter,
@@ -517,7 +518,12 @@ class ClaudeAdapter(BaseAdapter):
             cmd.extend(["--resume", safe_cli_token(req.backend_session_id, "session_id")])
         if os.path.realpath(req.workspace_path) != os.path.realpath(req.kb_root):
             cmd.extend(["--add-dir", req.kb_root])
-        pre_hooks: list[dict] = []
+        # Disk watchdog on every tool: below the floor only checks and approved cleanup run.
+        disk_hook = f"{shlex.quote(sys.executable)} -I {shlex.quote(DISK_WATCHDOG_SCRIPT)} hook"
+        pre_hooks: list[dict] = [{
+            "matcher": "*",
+            "hooks": [{"type": "command", "command": disk_hook, "timeout": 30}],
+        }]
         if req.kb_root and os.path.isfile(TOOL_GUARD_SCRIPT):
             guard_hook = f"{shlex.quote(sys.executable)} -I {shlex.quote(TOOL_GUARD_SCRIPT)} hook"
             pre_hooks.append({

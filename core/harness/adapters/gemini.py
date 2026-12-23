@@ -15,6 +15,7 @@ from typing import AsyncIterator
 from .base import (
     CLAIMS_SCRIPT,
     STREAM_LIMIT,
+    DISK_WATCHDOG_SCRIPT,
     TOOL_GUARD_SCRIPT,
     track_process,
     BaseAdapter,
@@ -54,18 +55,21 @@ def _find_binary(override: str | None = None) -> str | None:
 GEMINI_USER_SETTINGS = Path.home() / ".gemini" / "settings.json"
 CLAIMS_HOOK_NAME = "kb-parallel-claims"
 TOOL_GUARD_HOOK_NAME = "kb-tool-guard"
+DISK_HOOK_NAME = "kb-disk-watchdog"
 
 
 def ensure_claims_hook(settings_path: Path = GEMINI_USER_SETTINGS) -> str:
-    """Make sure Gemini CLI's user settings carry the KB BeforeTool hooks (claims + tool guard).
+    """Make sure Gemini CLI's user settings carry the KB BeforeTool hooks (claims, tool guard, disk watchdog).
 
     Gemini CLI only honours a per-run settings file from a root-owned folder, so the hooks live
-    in ~/.gemini/settings.json under fixed names. Both are inert outside the harness (claims.py
-    requires KB_PARALLEL_DIR; tool_guard.py requires KB_HARNESS_KB_ROOT). Merges into an existing
+    in ~/.gemini/settings.json under fixed names. The first two are inert outside the harness
+    (claims.py requires KB_PARALLEL_DIR; tool_guard.py requires KB_HARNESS_KB_ROOT); the disk
+    watchdog also covers Gemini in a plain terminal, because a full disk stops everyone. Merges into an existing
     file and never rewrites one it can't parse. Returns a warning for the chat, or "" on success."""
     import sys
     claims_cmd = f"{shlex.quote(sys.executable)} -I {shlex.quote(CLAIMS_SCRIPT)} hook"
     guard_cmd = f"{shlex.quote(sys.executable)} -I {shlex.quote(TOOL_GUARD_SCRIPT)} hook"
+    disk_cmd = f"{shlex.quote(sys.executable)} -I {shlex.quote(DISK_WATCHDOG_SCRIPT)} hook"
     data: dict = {}
     if settings_path.exists():
         try:
@@ -86,6 +90,11 @@ def ensure_claims_hook(settings_path: Path = GEMINI_USER_SETTINGS) -> str:
             "matcher": "grep|glob|find|search_file_content|list_directory|run_shell_command",
             "hooks": [{"type": "command", "name": TOOL_GUARD_HOOK_NAME, "command": guard_cmd, "timeout": 30000,
                        "description": "KB harness tool guard: redirect raw wiki/skills sweeps to kb-tool (no-op outside the harness)"}],
+        }),
+        (DISK_HOOK_NAME, {
+            "matcher": ".*",
+            "hooks": [{"type": "command", "name": DISK_HOOK_NAME, "command": disk_cmd, "timeout": 30000,
+                       "description": "KB disk watchdog: when free space falls below the floor, only checks and approved cleanup run"}],
         }),
     ]
     changed = False

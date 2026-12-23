@@ -21,6 +21,8 @@ import sys
 import tempfile
 from typing import AsyncIterator
 
+from .. import disk_watchdog
+
 STREAM_LIMIT = 4 * 1024 * 1024  # 4 MiB per JSONL line (prevents >64 KiB LimitOverrunError)
 MAX_STDERR_BYTES = 128 * 1024
 
@@ -173,6 +175,7 @@ class RunRequest:
     current_theme: str = ""
     # Pre-routed KB tool output (computed in Python by pre_router.py before spawning the agent).
     pre_routed_context: str = ""
+    cleanup_note: str = ""  # what this chat's last turn left in the temp folders (disk_watchdog.leftovers)
     training_ok: bool = False  # the user approved this model, which may train on prompts, for this chat
     # Claude reports subagents' tokens only in a figure that grows over the whole CLI session: its
     # value after the previous turn, or None if unknown (then only the main agent is counted).
@@ -312,6 +315,7 @@ CLAIMS_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__f
 THEME_CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "theme_cli.py")
 KB_CLI_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb_cli.py")
 TOOL_GUARD_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tool_guard.py")
+DISK_WATCHDOG_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "disk_watchdog.py")
 TOOL_FILTER_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tool_filter.py")
 
 KB_TOOL_PROMPT = (
@@ -396,6 +400,10 @@ def build_effective_prompt(req: RunRequest) -> str:
         )
     if not req.allow_push:
         prefix_parts.append(PUSH_GUARD_PROMPT)
+    prefix_parts.append(disk_watchdog.turn_notice(disk_watchdog.status(
+        disk_watchdog.watched_paths([req.workspace_path]), by="turn")))
+    if req.cleanup_note:
+        prefix_parts.append(req.cleanup_note)
     if req.voice_prompt:
         prefix_parts.append(req.voice_prompt)
     if req.theme_inbox_dir and req.theme_token:

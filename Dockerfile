@@ -6,11 +6,12 @@ FROM python:3.12-slim
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     KB_HARNESS_CONFIG_DIR=/config \
+    NPM_CONFIG_PREFIX=/root/.local \
     PATH="/root/.opencode/bin:/root/.local/bin:/kb/.venv/bin:${PATH}"
 
 RUN apt-get update -qq \
     && apt-get install -y --no-install-recommends \
-       bash ca-certificates curl ffmpeg git libgomp1 libsndfile1 nodejs npm tar unzip \
+       bash ca-certificates curl ffmpeg git libgomp1 libsndfile1 nodejs npm procps tar unzip \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /kb
@@ -66,5 +67,5 @@ EOF
 RUN chmod +x /usr/local/bin/kb-docker-entrypoint.sh
 
 EXPOSE 8788 7881 7882/udp 8000
-VOLUME ["/config", "/workspace"]
+VOLUME ["/config", "/root", "/workspace"]
 ENTRYPOINT ["/usr/local/bin/kb-docker-entrypoint.sh"]

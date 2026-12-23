@@ -272,6 +272,7 @@ async def browse_url(
                 "--disable-extensions",
                 "--disable-background-networking",
                 "--disable-sync",
+                "--disable-features=MacAppCodeSignClone",  # else Chrome leaves a ~1.5 GB app copy per launch
                 "--mute-audio",
                 "--window-size=1280,900",
                 "about:blank",

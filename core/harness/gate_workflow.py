@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from . import disk_watchdog
 from .journal import StepJournal
 
 
@@ -76,6 +77,9 @@ def run_gate_workflow(
     journal_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Execute or resume the 4-stage KB gate workflow."""
+    disk = disk_watchdog.status(by="gate")
+    if disk["halted"]:
+        return {"ok": False, "error": disk_watchdog.halt_message(disk)}
     root = Path(kb_root).resolve()
     journal = StepJournal(journal_dir=journal_dir)
 

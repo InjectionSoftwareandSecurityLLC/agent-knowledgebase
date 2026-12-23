@@ -160,38 +160,30 @@ async def _default_has_google_token() -> bool:
         adc_candidates.append(Path(os.environ["APPDATA"]) / "gcloud" / "application_default_credentials.json")
     if any(p.is_file() for p in adc_candidates):
         return True
+    # The system keystore, where there is one: the macOS Keychain, or a Linux keyring through libsecret.
     if sys.platform == "darwin":
-        sec = shutil.which("security") or "/usr/bin/security"
-        if Path(sec).is_file():
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    sec,
-                    "find-generic-password",
-                    "-s",
-                    "google-colab-cli",
-                    "-a",
-                    "oauth_token",
-                    stdin=asyncio.subprocess.DEVNULL,
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                rc = await asyncio.wait_for(proc.wait(), timeout=5.0)
-                return rc == 0
-            except Exception:
-                return False
-    elif sys.platform.startswith("linux") and shutil.which("secret-tool"):
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                "secret-tool", "lookup", "service", "google-colab-cli", "account", "oauth_token",
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            rc = await asyncio.wait_for(proc.wait(), timeout=5.0)
-            return rc == 0
-        except Exception:
-            return False
+        return await _exits_zero("security", "find-generic-password", "-s", "google-colab-cli", "-a", "oauth_token")
+    if sys.platform.startswith("linux"):
+        return await _exits_zero("secret-tool", "lookup", "service", "google-colab-cli", "account", "oauth_token")
     return False
+
+
+async def _exits_zero(program: str, *args: str, timeout: float = 5.0) -> bool:
+    """Whether a program is installed and succeeds; one that hangs (a locked keyring) is stopped."""
+    path = shutil.which(program)
+    if not path:
+        return False
+    quiet = asyncio.subprocess.DEVNULL
+    try:
+        proc = await asyncio.create_subprocess_exec(path, *args, stdin=quiet, stdout=quiet, stderr=quiet)
+    except OSError:
+        return False
+    try:
+        return await asyncio.wait_for(proc.wait(), timeout=timeout) == 0
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return False
 
 
 async def _http_get_local(port: int, path: str, timeout: float = 0.8) -> tuple[int, str]:

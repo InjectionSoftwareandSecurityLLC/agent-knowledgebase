@@ -52,7 +52,8 @@ if "PARALLEL-PROBE" in PROMPT:
     import subprocess
     rc, why = "no-hook", ""
     if "--settings" in sys.argv:
-        hooks = json.loads(sys.argv[sys.argv.index("--settings") + 1])["hooks"]["PreToolUse"][0]["hooks"][0]
+        groups = json.loads(sys.argv[sys.argv.index("--settings") + 1])["hooks"]["PreToolUse"]
+        hooks = next(g["hooks"][0] for g in groups if "claims.py" in g["hooks"][0]["command"])
         r = subprocess.run(hooks["command"], shell=True, capture_output=True, text=True,
                            input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "ui_parallel_probe.txt"}, "cwd": os.getcwd()}),
                            env=dict(os.environ, KB_CLAIM_WAIT="2"))
@@ -71,6 +72,24 @@ if "THEME-PROBE" in PROMPT:
     msg = f"THEME rc={r.returncode} {r.stdout.strip()[:60]}{r.stderr.strip()[:60]}"
     out({"type": "assistant", "message": {"content": [{"type": "text", "text": msg}]}})
     out({"type": "result", "subtype": "success", "is_error": False, "result": msg})
+    sys.exit(0)
+if "DISK-PROBE" in PROMPT:
+    # Disk watchdog check: run the hook the harness passed in --settings as if the disk were nearly
+    # full. It turns the halt on; the harness must then stop this turn, which would last 60 s.
+    import os
+    import subprocess
+    hooks = json.loads(sys.argv[sys.argv.index("--settings") + 1])["hooks"]["PreToolUse"]
+    cmd = next(h["hooks"][0]["command"] for h in hooks if "disk_watchdog.py" in h["hooks"][0]["command"])
+    r = subprocess.run(cmd, shell=True, input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "npm install"}}),
+                       env=dict(os.environ, KB_DISK_HALT_GB="10000000"), capture_output=True, text=True)
+    # Then propose two throwaway folders for cleanup, as an agent would.
+    script = cmd.split(" hook")[0]
+    for name in ("yes", "no"):
+        folder = os.path.join(os.environ["KB_HARNESS_CONFIG_DIR"], "logs", f"kb-disk-probe-{name}")
+        os.makedirs(folder, exist_ok=True)
+        subprocess.run(f"{script} propose {folder} --why 'made by the UI check'", shell=True, capture_output=True)
+    out({"type": "assistant", "message": {"content": [{"type": "text", "text": f"hook exit {r.returncode}"}]}})
+    time.sleep(60)
     sys.exit(0)
 if "SLOW-OPS" in PROMPT:
     # Command-view check: a subagent with one child step, then hold the turn open

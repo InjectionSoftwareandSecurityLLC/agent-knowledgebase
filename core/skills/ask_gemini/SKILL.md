@@ -42,6 +42,6 @@ external: []
 
 ## Decisions
 - If a Gemini model returns HTTP 429 quota exceeded → switch to one of the enabled models (`gemini-4-hydrogen`, `gemini-flash-latest`, `gemini-3.8-flash`).
-- If `pi auth check --provider google` reports `not_ready` → run [setup](../setup/SKILL.md) to verify the Keychain entry and `~/.pi/agent/auth.json`.
+- If `pi auth check --provider google` reports `not_ready` → run [setup](../setup/SKILL.md) to verify the stored key and `~/.pi/agent/auth.json`.
 - If the input contains `personal`, `private`, or client data → don't send it on an unbilled key; enable billing on the API project first or ask the maintainer.
 - If unsure → grill the maintainer.

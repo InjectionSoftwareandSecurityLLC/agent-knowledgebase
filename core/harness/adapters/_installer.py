@@ -118,11 +118,12 @@ def save_provider_key(config_dir: Path, env_var: str, value: str) -> dict[str, s
     cur[k] = v
     os.environ[k] = v
     p = provider_keys_path(config_dir)
-    p.write_text(json.dumps(cur, indent=2) + "\n", encoding="utf-8")
-    try:
-        os.chmod(p, 0o600)
-    except OSError:
-        pass
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # never readable by others, even briefly
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(cur, indent=2) + "\n")
+    os.replace(tmp, p)
     return cur
 
 

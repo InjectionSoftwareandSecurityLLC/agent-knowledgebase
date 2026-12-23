@@ -56,6 +56,11 @@ CHROME_CANDIDATES = [
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
 ]
+# macOS Chrome copies its whole app bundle (~1.5 GB) into $TMPDIR/../X/com.google.Chrome.code_sign_clone
+# at every launch and leaves it behind even on a clean exit. This switch stops the copy. Chrome reads only
+# the LAST --disable-features switch, so a launch that disables other features must list this name there too.
+NO_CODE_SIGN_CLONE = "MacAppCodeSignClone"
+CHROME_NO_CLONE_FLAG = f"--disable-features={NO_CODE_SIGN_CLONE}"
 PHONE = {"width": 390, "height": 844, "deviceScaleFactor": 3, "mobile": True}
 DESKTOP = {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False}
 PHONE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
@@ -177,7 +182,8 @@ async def run_form(form: str, steps: list, base: str, password: str, chrome: str
     profile = tempfile.mkdtemp(prefix="kb-ui-chrome-")
     proc = subprocess.Popen([chrome, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
                              "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-                             "--mute-audio", "--hide-scrollbars", "--autoplay-policy=no-user-gesture-required", "about:blank"],
+                             "--mute-audio", "--hide-scrollbars", "--autoplay-policy=no-user-gesture-required", CHROME_NO_CLONE_FLAG,
+                             "about:blank"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     passed = failed = 0
     deliberate: dict[str, int] = {}

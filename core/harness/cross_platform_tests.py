@@ -188,6 +188,35 @@ class CrossPlatformAndAbstractionTests(unittest.TestCase):
 
         self.assertFalse(inst._install_plan("agy")["installable"])
 
+    def test_provider_keys_are_private_from_the_first_byte(self):
+        from core.harness.adapters import _installer as inst
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}):
+            path = inst.provider_keys_path(Path(d))
+            with mock.patch.object(inst.os, "replace", side_effect=OSError("stop here")), self.assertRaises(OSError):
+                inst.save_provider_key(Path(d), "KB_TEST_KEY", "v1")
+            self.assertEqual({p.stat().st_mode & 0o777 for p in Path(d).iterdir()}, {0o600})
+            inst.save_provider_key(Path(d), "KB_TEST_KEY", "v2")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(inst.load_provider_keys(Path(d)), {"KB_TEST_KEY": "v2"})
+            self.assertEqual([p.name for p in Path(d).iterdir()], [path.name])
+
+    @unittest.skipIf(sys.platform == "win32", "shell stand-ins")
+    def test_colab_sign_in_uses_whichever_keystore_the_system_has(self):
+        import asyncio
+        from core.harness import colab_gpu
+        with tempfile.TemporaryDirectory() as d:
+            env = {"HOME": d, "PATH": d, "KB_HARNESS_CONFIG_DIR": d}
+            for system, program in (("darwin", "security"), ("linux", "secret-tool")):
+                with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(colab_gpu.sys, "platform", system):
+                    self.assertFalse(asyncio.run(colab_gpu._default_has_google_token()), "no keystore: a plain no")
+                    tool = Path(d) / program
+                    for body, want in (("exit 0", True), ("exit 1", False)):
+                        tool.write_text(f"#!/bin/sh\n{body}\n")
+                        tool.chmod(0o755)
+                        self.assertEqual(asyncio.run(colab_gpu._default_has_google_token()), want)
+                    tool.write_text("#!/bin/sh\nexec /bin/sleep 30\n")
+                    self.assertFalse(asyncio.run(colab_gpu._exits_zero(program, timeout=0.3)), "a locked keyring")
+
     def test_backup_export_import_roundtrip_and_safety(self):
         import io
         import json

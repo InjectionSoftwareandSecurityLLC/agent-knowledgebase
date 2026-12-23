@@ -439,7 +439,7 @@ def _clean_gemini_hooks(settings_path: Path, dry_run: bool) -> str | None:
     before = hooks.get("BeforeTool")
     if not isinstance(before, list):
         return None
-    kb_names = {"kb-parallel-claims", "kb-tool-guard"}
+    kb_names = {"kb-parallel-claims", "kb-tool-guard", "kb-disk-watchdog"}
     kept = []
     removed = 0
     for group in before:

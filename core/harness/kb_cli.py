@@ -10,6 +10,8 @@ with fast, structured queries and durable workflows:
   kb-tool journal list [--workflow W] [--limit N] [--json]
   kb-tool journal show <run_id> [--json]
   kb-tool journal resolve <run_id> <signal> <value> [--json]
+  kb-tool disk [status|review [--deep]|propose PATH... --why TEXT|pending] [--json]
+  kb-tool linux-test [REPO] [--cmd CMD] [--setup CMD] [--docker] [--images TAGS] [--json]
 """
 from __future__ import annotations
 
@@ -623,6 +625,18 @@ def main(argv: list[str] | None = None) -> int:
     p_del.add_argument("--workspace", default=None, help="Workspace path (default: KB root).")
     p_del.add_argument("--timeout", type=int, default=300, help="Timeout in seconds (default: 300).")
     p_del.add_argument("--dry-run", action="store_true", help="Resolve combo/model without executing.")
+
+    sub.add_parser("disk", help="Disk watchdog: status, review, propose PATH... --why TEXT, pending (see disk_watchdog.py).")
+    sub.add_parser("linux-test", help="Run a project's tests on x64 Arch Linux, and with --docker on a real Linux Docker daemon.")
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw[:1] == ["disk"]:  # its own command line
+        from core.harness import disk_watchdog
+
+        return disk_watchdog.main(raw[1:])
+    if raw[:1] == ["linux-test"]:
+        from core.harness import linux_test
+
+        return linux_test.main(raw[1:])
 
     args = parser.parse_args(argv)
     kb_root = resolve_kb_root(args.kb_root)

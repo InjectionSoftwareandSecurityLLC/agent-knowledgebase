@@ -2,7 +2,8 @@
 // 1. Registers native first-class KB & durable-workflow tools backed by kb_cli.py:
 //    kb_search, kb_read, kb_tasks, kb_gate, kb_review, kb_journal.
 // 2. Enforces the KB tool guard (no raw grep/find sweeps over wiki/ or skills/)
-//    and parallel-chat file claims (claims.py hook) on every tool_call.
+//    and parallel-chat file claims (claims.py hook) on every tool_call, plus the disk watchdog
+//    (disk_watchdog.py hook: below the free-space floor only checks and approved cleanup run).
 //
 // Works both when auto-loaded per run by core/harness/adapters/pi.py (--extension)
 // and when installed standalone via `pi install ./core/harness/pi_package`.
@@ -59,6 +60,12 @@ export default function (pi) {
     const cwd = ctx?.cwd || process.cwd();
     const root = kbRoot();
     const py = kbPython(root);
+
+    const diskScript = join(root, "core", "harness", "disk_watchdog.py");
+    if (existsSync(diskScript)) {
+      const r = runHook(py, diskScript, { tool_name: toolName, tool_input: input, cwd });
+      if (r.status === 2) return { block: true, reason: (r.stderr || "").trim() || "KB-HARNESS DISK HALT: all work is stopped." };
+    }
 
     const guardScript = process.env.KB_TOOL_GUARD_SCRIPT || join(root, "core", "harness", "tool_guard.py");
     if (existsSync(guardScript) && process.env.KB_HARNESS_KB_ROOT && GUARD_TOOLS.has(toolName)) {

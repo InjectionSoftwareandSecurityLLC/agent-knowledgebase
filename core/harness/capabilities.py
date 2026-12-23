@@ -22,6 +22,7 @@ CAPABILITY_DESCRIPTIONS: dict[str, str] = {
     "review_queue": "Staged Efficiency Engine / skill-patch proposals + zero-token turn detector",
     "durable_gate": "Resumable step-journaled gate workflow and generic multi-phase checkpoints",
     "native_kb_tools": "First-class native KB & durable-journal tool schemas (Pi package; fallback via kb-tool / run-pi)",
+    "disk_watchdog": "Halts all work when free disk space falls below the floor; only the maintainer clears it",
     "tool_filter": "Fail-open tool-output filtering for noisy allowlisted commands (git/ls/pytest/npm)",
     "compaction": "Deterministic zero-token continuity budget + soft auto-compaction (originals kept in DB)",
     "past_chat_recall": "SQLite FTS5 past-chat search + full historical CLI session importer",
@@ -34,6 +35,9 @@ REQUIRED_ASSETS = (
     "core/harness/claims.py",
     "core/harness/kb_cli.py",
     "core/harness/tool_guard.py",
+    "core/harness/disk_watchdog.py",
+    "core/harness/disk_api.py",
+    "core/harness/disk_cleanup.py",
     "core/harness/tool_filter.py",
     "core/harness/compaction.py",
     "core/harness/chat_import.py",
@@ -51,16 +55,18 @@ REQUIRED_ASSETS = (
     "core/harness/pi_package/extensions/kb-tools.mjs",
     "core/harness/static/chat_search.js",
     "core/harness/static/combos_costs.js",
+    "core/harness/static/disk_watch.js",
 )
 
 
-def _adapter_matrix() -> dict[str, dict[str, str]]:
+def adapter_matrix() -> dict[str, dict[str, str]]:
     return {
         "pi": {
             "push_guard": "path_shim",
             "parallel_claims": "pre_hook+git_gate",
             "kb_tool_cli": "path_shim",
             "tool_guard": "pre_hook+path_shim",
+            "disk_watchdog": "pre_hook+harness_server",
             "pre_router": "harness_server",
             "theme_cli": "path_shim",
             "review_queue": "harness_server+native_tool",
@@ -78,6 +84,7 @@ def _adapter_matrix() -> dict[str, dict[str, str]]:
             "parallel_claims": "pre_hook+git_gate",
             "kb_tool_cli": "path_shim",
             "tool_guard": "pre_hook+path_shim",
+            "disk_watchdog": "pre_hook+harness_server",
             "pre_router": "harness_server",
             "theme_cli": "path_shim",
             "review_queue": "harness_server+kb_tool",
@@ -95,6 +102,7 @@ def _adapter_matrix() -> dict[str, dict[str, str]]:
             "parallel_claims": "pre_hook+git_gate",
             "kb_tool_cli": "path_shim",
             "tool_guard": "pre_hook+path_shim",
+            "disk_watchdog": "pre_hook+harness_server",
             "pre_router": "harness_server",
             "theme_cli": "path_shim",
             "review_queue": "harness_server+kb_tool",
@@ -112,6 +120,7 @@ def _adapter_matrix() -> dict[str, dict[str, str]]:
             "parallel_claims": "pre_hook+git_gate",
             "kb_tool_cli": "path_shim",
             "tool_guard": "pre_hook+path_shim",
+            "disk_watchdog": "pre_hook+harness_server",
             "pre_router": "harness_server",
             "theme_cli": "path_shim",
             "review_queue": "harness_server+kb_tool",
@@ -129,6 +138,7 @@ def _adapter_matrix() -> dict[str, dict[str, str]]:
             "parallel_claims": "watched+git_gate",
             "kb_tool_cli": "path_shim",
             "tool_guard": "path_shim",
+            "disk_watchdog": "harness_server",
             "pre_router": "harness_server",
             "theme_cli": "path_shim",
             "review_queue": "harness_server+kb_tool",
@@ -148,7 +158,7 @@ def verify_parity(kb_root: Path | str) -> dict[str, Any]:
     """Verify all required assets and adapter capability coverage, including any newly discovered adapters."""
     root = Path(kb_root).resolve()
     missing_assets = [rel for rel in REQUIRED_ASSETS if not (root / rel).is_file()]
-    matrix = _adapter_matrix()
+    matrix = adapter_matrix()
 
     # Also discover any custom adapters registered in AdapterRegistry so future
     # integrations cannot skip parity validation (especially subagent_dispatch).

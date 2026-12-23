@@ -21,6 +21,7 @@ The rules of this knowledgebase. Each file covers one subject and is short. Read
 | [workflow](workflow.md) | The task list, and never stopping without saying what's next |
 | [git](git.md) | Committing and pushing |
 | [maintenance](maintenance.md) | Multi-system concurrency, sync hygiene, and anti-degradation health checks |
-| [host_resources](host_resources.md) | Cleaning up temp files, downloads and processes on the maintainer's machines |
+| [host_resources](host_resources.md) | Cleaning up temp files, downloads and processes on the maintainer's machines, and the 10 GB disk floor that halts all work |
+| [platforms](platforms.md) | Code runs natively on x64 Linux as well as macOS: what breaks between them and how to check |
 
 How to run a grill session is in the [grill skill](../skills/grill/SKILL.md), because it's a procedure, not a rule.

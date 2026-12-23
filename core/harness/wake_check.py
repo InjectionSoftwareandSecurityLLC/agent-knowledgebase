@@ -29,7 +29,7 @@ from pathlib import Path
 import websockets
 
 from . import voice_assets
-from .ui_check import CDP, find_chrome, free_port, wait_http
+from .ui_check import CDP, CHROME_NO_CLONE_FLAG, find_chrome, free_port, wait_http
 
 STATIC = Path(__file__).resolve().parent / "static"
 PHRASES = [("KB Assistant", "hermes"), ("Hey KB Assistant", "heyhermes")]
@@ -94,7 +94,7 @@ def loop_wav(out: Path, voice: str) -> None:
 async def run(root: Path, port_http: int, voices: list[str]) -> int:
     port = free_port()
     prof = tempfile.mkdtemp(prefix="kb-wake-chrome-")
-    proc = subprocess.Popen([find_chrome(None), "--headless=new", "--mute-audio", f"--remote-debugging-port={port}",
+    proc = subprocess.Popen([find_chrome(None), "--headless=new", "--mute-audio", CHROME_NO_CLONE_FLAG, f"--remote-debugging-port={port}",
                              f"--user-data-dir={prof}", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     bad = 0
     try:

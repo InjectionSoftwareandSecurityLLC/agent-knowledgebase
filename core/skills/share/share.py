@@ -84,6 +84,8 @@ OSS_EXCLUDED_PATHS = (
     "core/skills/wiki_tools/variant_survey.py",
     "core/site/static/css/themes/creative.css",
     "core/site/static/css/themes/esoteric.css",
+    "core/harness/terminal_disk_hooks.py",
+    "core/harness/terminal_disk_hooks_tests.py",
     "core/harness/ui_checks/models.json",
     "core/third_party/band_hq.md",
     "wiki/engineering/projects/catalogue.md",

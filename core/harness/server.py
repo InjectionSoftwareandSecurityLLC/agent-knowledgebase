@@ -123,6 +123,8 @@ from . import voice as voice_api
 from . import live_api
 from . import ops_api
 from . import wiki_server
+from . import disk_api
+from . import disk_watchdog
 from . import colab_gpu
 from .plugins import HarnessPlugin, PluginRegistry
 from .voice import HERMES_VOICE_PROMPT, voice_prompt_for
@@ -418,6 +420,7 @@ class SessionHub:
         self.conc = conc
         self.quota_mgr = quota_mgr
         self._start_lock = asyncio.Lock()
+        self.disk: disk_api.DiskWatch | None = None  # set by disk_api.register
         # Parallel chats: per-file claims shared with the agents' edit hook and git gate (claims.py).
         self.claims = ClaimsRegistry(Path(cfg.config_dir) / "parallel")
         self.claims.reset()
@@ -729,6 +732,7 @@ class SessionHub:
             if not adapter:
                 raise HTTPException(status_code=400, detail=f"Unknown adapter: {sess['adapter']}")
 
+            disk_api.refuse_if_unhooked(adapter.id)
             await self.require_training_ok(sess)
             existing = self.store.list_messages(session_id, limit=2)
             if not existing and sess["title"] in ("New chat", ""):
@@ -808,6 +812,8 @@ class SessionHub:
 
     async def _start_queued(self, sid: str, item: dict) -> None:
         try:
+            if disk_api.halted():
+                raise HTTPException(status_code=423, detail="Disk halt. It goes out when you clear the halt.")
             await self.start_turn(sid, item["prompt"], explicit_allow_push=bool(item.get("allow_push")),
                                   force=False, voice=bool(item.get("voice")))
         except HTTPException as exc:
@@ -855,8 +861,10 @@ class SessionHub:
         registered = False
         buf = self.active_buffers[sid]
         new_backend_sid = sess.get("backend_session_id", "")
+        temp_before: set[str] | None = None
 
         try:
+            temp_before = await asyncio.to_thread(disk_watchdog.temp_entries)
             if wrote and (not parallel or sess.get("write_scope", "").strip()):
                 async def _on_wait(info):
                     buf["status"] = "queued"
@@ -937,6 +945,7 @@ class SessionHub:
                 theme_token=theme_token,
                 current_theme=(self.store.get_session(sid) or sess).get("theme", "core"),
                 pre_routed_context=pre_ctx,
+                cleanup_note=self.disk.take_note(sid) if self.disk else "",
                 training_ok=bool(sess.get("training_ok")) and sess["training_ok"] == training_key(sess),
                 usage_baseline=self._usage_baseline(sid, new_backend_sid),
             )
@@ -1179,6 +1188,7 @@ class SessionHub:
                 and ws.get("is_kb")
                 and (self.cfg.data.get("maintenance") or {}).get("auto_gate_after_kb_write", True)
                 and not cancel_ev.is_set()
+                and not disk_api.halted()
             ):
                 gate_due = True  # runs once the reply is saved: it takes seconds, the answer shouldn't wait
 
@@ -1265,6 +1275,8 @@ class SessionHub:
             self.active_tasks.pop(sid, None)
             self.theme_tokens.pop(sid, None)
             await self.broadcast(sid, {"type": "turn_end", "session_id": sid})
+            if self.disk and temp_before is not None:
+                asyncio.create_task(self.disk.check_leftovers(sid, temp_before))
             # Drain next queued prompt automatically if the turn ended normally (not force-interrupted or quota-paused).
             if final_status == "idle" and not (isinstance(buf, dict) and buf.get("interrupted")) and self.queued_prompts.get(sid):
                 nxt = self.queued_prompts[sid].pop(0)
@@ -1280,6 +1292,7 @@ class SessionHub:
 
 def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -> FastAPI:
     cfg = HarnessConfig(config_dir=config_dir, kb_root=kb_root)
+    os.environ["KB_HARNESS_CONFIG_DIR"] = str(cfg.config_dir)  # the agents' hooks share this disk halt
     load_provider_keys(cfg.config_dir)
     store = SessionStore(cfg.db_path)
     store.reset_stale_statuses()
@@ -1294,7 +1307,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
     async def _weekly_health_loop():
         while True:
             try:
-                if (cfg.data.get("maintenance") or {}).get("weekly_scan_enabled", True):
+                if (cfg.data.get("maintenance") or {}).get("weekly_scan_enabled", True) and not disk_api.halted():
                     last = store.latest_health_run()
                     stale = True
                     if last and last.get("checked_at"):
@@ -1318,7 +1331,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         and automatically resumes quota-paused sessions once their reset window passes."""
         while True:
             try:
-                if (cfg.data.get("maintenance") or {}).get("auto_resume_on_quota_refresh", True):
+                if (cfg.data.get("maintenance") or {}).get("auto_resume_on_quota_refresh", True) and not disk_api.halted():
                     due = store.due_resumes()
                     for item in due:
                         sid = item["session_id"]
@@ -1412,6 +1425,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         bg_resume = asyncio.create_task(_auto_resume_loop())
         bg_recover = asyncio.create_task(_limit_recovery_loop())
         bg_theme = asyncio.create_task(hub.theme_inbox_loop())
+        bg_disk = asyncio.create_task(disk.loop())
         asyncio.create_task(_warm_caches())
         asyncio.create_task(live.autostart())  # KB Assistant Live worker, if turned on
         asyncio.create_task(wiki_srv.autostart())  # KB wiki server job, if turned on
@@ -1425,6 +1439,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             bg_resume.cancel()
             bg_recover.cancel()
             bg_theme.cancel()
+            bg_disk.cancel()
             await hub.shutdown_all()
 
     app = FastAPI(title="KB Harness", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -1552,6 +1567,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             "/static/combos_costs.js?v=20261223b",
             "/static/settings_ui.js?v=20261221b",
             "/static/file_manage.js?v=20261221a",
+            "/static/disk_watch.js?v=20261223b",
         ],
     ))
     plugin_registry.add(HarnessPlugin(
@@ -1628,6 +1644,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
     voice_api.register(app, cfg, require_auth)
     ops_api.register(app, hub, store, cfg, require_auth)
     live = live_api.register(app, cfg, hub, store, require_auth)
+    disk = disk_api.register(app, hub, cfg, require_auth)
     wiki_srv = wiki_server.register(app, cfg, require_auth)
     colab_mgr = colab_gpu.register(app, cfg, require_auth)
     app.state.colab_mgr = colab_mgr

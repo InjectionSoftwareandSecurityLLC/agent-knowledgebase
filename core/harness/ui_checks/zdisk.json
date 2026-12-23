@@ -1,0 +1,107 @@
+[
+ {
+  "name": "disk: no banner while there is space",
+  "eval": "KBDisk.refresh().then(() => document.getElementById('disk-banner').classList.contains('hidden'))",
+  "expect": true
+ },
+ {
+  "name": "disk: open a chat",
+  "eval": "(async () => { KBDock.applyPreset('Chat'); KBDock.show('chat'); const h = {'Content-Type': 'application/json', 'X-CSRF-Token': KBApp.csrf()}; const r = await fetch('/api/sessions', {method: 'POST', headers: h, body: JSON.stringify({title: 'Disk check', workspace_id: 'kb', adapter: 'claude', model: '', mode: 'plan'})}).then(r => r.json()); window.__sid = r.session.id; await KBApp.openChat(r.session.id); window.KBMobileNav?.setChatOpen?.(true); return KBApp.currentSessionId() === window.__sid; })()",
+  "expect": true
+ },
+ {
+  "name": "disk: an agent's hook sees a full disk mid-turn",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'DISK-PROBE'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })()"
+ },
+ {
+  "name": "disk: the harness stops the turn and says why",
+  "wait": "document.getElementById('chat-messages').textContent.includes('Stopped by the disk watchdog')",
+  "timeout": 35
+ },
+ {
+  "name": "disk: the halt banner is up",
+  "eval": "KBDisk.refresh().then(() => { const b = document.getElementById('disk-banner'); return b.className + '|' + b.textContent.includes('All agents are stopped'); })",
+  "expect": "halt|true"
+ },
+ {
+  "name": "disk: the banner fits the screen and its buttons don't overlap",
+  "eval": "(() => { const b = document.getElementById('disk-banner').getBoundingClientRect(); const x = document.getElementById('disk-review-btn').getBoundingClientRect(), y = document.getElementById('disk-resume-btn').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth && y.right <= innerWidth && y.width > 40 && (x.right <= y.left || x.bottom <= y.top); })()",
+  "expect": true
+ },
+ {
+  "screenshot": "zdisk_halt.png"
+ },
+ {
+  "name": "disk: open the review",
+  "click": "#disk-review-btn"
+ },
+ {
+  "name": "disk: both proposals are listed with the agent's reason",
+  "wait": "[...document.querySelectorAll('#disk-review .disk-item')].filter(d => d.textContent.includes('made by the UI check')).length === 2",
+  "timeout": 60
+ },
+ {
+  "name": "disk: nothing is ticked, and Delete is off",
+  "eval": "document.querySelectorAll('#disk-review input:checked').length + '|' + document.getElementById('disk-clean-btn').disabled",
+  "expect": "0|true"
+ },
+ {
+  "name": "disk: tick one",
+  "eval": "(() => { const b = [...document.querySelectorAll('#disk-review .disk-item')].find(d => d.textContent.includes('kb-disk-probe-yes')).querySelector('input'); b.click(); return b.checked && !document.getElementById('disk-clean-btn').disabled; })()",
+  "expect": true
+ },
+ {
+  "name": "disk: the first click only asks",
+  "eval": "(document.getElementById('disk-clean-btn').click(), document.getElementById('disk-clean-btn').textContent)",
+  "expect": "Yes, delete 1 for good"
+ },
+ {
+  "screenshot": "zdisk_review.png"
+ },
+ {
+  "name": "disk: confirm",
+  "click": "#disk-clean-btn"
+ },
+ {
+  "name": "disk: only the approved one was deleted",
+  "wait": "document.querySelector('#disk-banner .disk-text').textContent.includes('Deleted 1 of 1')",
+  "timeout": 40
+ },
+ {
+  "name": "disk: the other still waits",
+  "wait": "(t => t.includes('kb-disk-probe-no') && !t.includes('kb-disk-probe-yes'))(document.getElementById('disk-review').textContent)",
+  "timeout": 60
+ },
+ {
+  "name": "disk: Keep says no",
+  "eval": "([...document.querySelectorAll('#disk-review .disk-item')].find(d => d.textContent.includes('kb-disk-probe-no')).querySelector('[data-keep]').click(), true)"
+ },
+ {
+  "name": "disk: nothing is waiting any more",
+  "wait": "fetch('/api/disk').then(r => r.json()).then(d => d.pending === 0)",
+  "timeout": 20
+ },
+ {
+  "name": "disk: the review reloads without it",
+  "wait": "document.querySelectorAll('#disk-review .disk-item').length > 3 && !document.getElementById('disk-review').textContent.includes('kb-disk-probe')",
+  "timeout": 60
+ },
+ {
+  "name": "disk: close the review",
+  "click": "#disk-review-btn"
+ },
+ {
+  "name": "disk: Resume clears the halt",
+  "click": "#disk-resume-btn"
+ },
+ {
+  "name": "disk: the banner goes away",
+  "wait": "document.getElementById('disk-banner').classList.contains('hidden')",
+  "timeout": 10
+ },
+ {
+  "name": "disk: agents can work again",
+  "eval": "fetch('/api/disk').then(r => r.json()).then(d => d.halted)",
+  "expect": false
+ }
+]

@@ -17,11 +17,15 @@ services:
       # Optional: set to your host LAN IP (e.g. 192.168.1.50) if using Firefox with Docker Desktop.
       - KB_LIVEKIT_NODE_IP=${KB_LIVEKIT_NODE_IP:-}
     volumes:
-      # Persistent auth, sessions, settings, and installed CLI credentials.
+      # Harness accounts, sessions, settings and saved provider keys (mode 600).
       - kb-config:/config
+      # The agent CLIs you install and their own sign-ins. A container has no system
+      # keychain, so each CLI keeps its sign-in in a private file under its home folder.
+      - kb-home:/root
       # Optional: mount your projects directory into /workspace.
       - ./workspace:/workspace
     restart: unless-stopped
 
 volumes:
   kb-config:
+  kb-home:

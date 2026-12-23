@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import disk_watchdog
 from .adapters import AdapterRegistry
 from .adapters.base import RunRequest
 from .combos import get_combos, resolve_combo
@@ -45,6 +46,10 @@ async def dispatch_subagent(
     clean_prompt = (prompt or "").strip()
     if not clean_prompt:
         return {"ok": False, "error": "Subagent prompt is required."}
+
+    disk = disk_watchdog.status(by="delegate")
+    if disk["halted"]:
+        return {"ok": False, "error": disk_watchdog.halt_message(disk)}
 
     depth = int(os.environ.get("KB_SUBAGENT_DEPTH", "0") or "0")
     if depth >= MAX_SUBAGENT_DEPTH and not dry_run:

@@ -9,7 +9,9 @@
 // links with the read tool. In a terminal it also asks before git commands that push or destroy
 // work (harness chats have the git shim), and loads AGENTS.md if no CLAUDE.md points to the KB.
 //
-// tool.execute.before (harness chats only): before an edit tool runs, it claims each file through the same hook Claude Code and
+// tool.execute.before, everywhere: the disk watchdog (disk_watchdog.py hook) refuses everything but
+// checks and approved cleanup while free space is below the floor.
+// tool.execute.before, harness chats only: before an edit tool runs, it claims each file through the same hook Claude Code and
 // Gemini CLI use (`claims.py hook`): if another running chat holds the file, the hook
 // waits, then refuses, and throwing here stops the edit before it happens.
 import { spawnSync } from "node:child_process";
@@ -89,6 +91,12 @@ export const KbParallelClaims = async ({ directory }) => ({
   "tool.execute.before": async (input, output) => {
     const toolLow = String(input?.tool || "").toLowerCase();
     const guardPy = process.env.KB_GUARD_PYTHON || process.env.KB_CLAIMS_PYTHON;
+    const dr = spawnSync(guardPy || "python3", ["-I", join(KB_ROOT, "core", "harness", "disk_watchdog.py"), "hook"], {
+      input: JSON.stringify({ tool_name: input.tool, tool_input: output?.args || {}, cwd: directory }),
+      encoding: "utf8",
+      timeout: 30000,
+    });
+    if (dr.status === 2) throw new Error((dr.stderr || "").trim() || "KB-HARNESS DISK HALT: all work is stopped.");
     const guardScript = process.env.KB_TOOL_GUARD_SCRIPT;
     if (guardPy && guardScript && process.env.KB_HARNESS_KB_ROOT && GUARD_TOOLS.has(toolLow)) {
       const gr = spawnSync(guardPy, ["-I", guardScript, "hook"], {

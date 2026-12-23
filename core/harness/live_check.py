@@ -50,7 +50,7 @@ from pathlib import Path
 import websockets
 
 from .config import HarnessConfig
-from .ui_check import CDP, find_chrome, free_port, make_config, wait_http
+from .ui_check import CDP, NO_CODE_SIGN_CLONE, find_chrome, free_port, make_config, wait_http
 
 PHRASE = "Hello KB Assistant. What is in this repository?"
 GENERAL_PHRASE = "What is the tallest mountain in the world?"
@@ -140,7 +140,7 @@ async def run(args) -> int:
                            env=dict(os.environ, KB_LIVEKIT_PORT_BASE="17880", KB_LIVE_AGENT_NAME="kb-harness-check"))
     flags = [f"--remote-debugging-port={cport}", f"--user-data-dir={prof}", "--no-first-run",
              "--no-default-browser-check", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
-             f"--use-file-for-fake-audio-capture={wav.resolve()}", "--disable-features=AudioServiceSandbox",
+             f"--use-file-for-fake-audio-capture={wav.resolve()}", f"--disable-features=AudioServiceSandbox,{NO_CODE_SIGN_CLONE}",
              "--window-size=1280,900"]
     if not args.headed:
         flags.insert(0, "--headless=new")
