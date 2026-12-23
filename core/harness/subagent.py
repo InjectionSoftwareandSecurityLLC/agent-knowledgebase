@@ -21,6 +21,7 @@ from .combos import get_combos, resolve_combo
 from .config import DEFAULT_CONFIG_DIR, KB_ROOT, HarnessConfig
 from .costs import estimate_cost
 from .quota import QuotaManager, rank_options
+from .usage import normalize_usage
 
 MAX_SUBAGENT_DEPTH = 2
 
@@ -94,6 +95,15 @@ async def dispatch_subagent(
     if not adapter:
         return {"ok": False, "error": f"Unknown adapter: {chosen_adapter}", "trace": trace}
 
+    if await asyncio.to_thread(qm.may_train, reg, chosen_adapter, chosen_model, overrides.get(chosen_adapter)):
+        # Only a person can approve this, with the button in a chat; a subagent has no one to ask.
+        return {
+            "ok": False,
+            "error": f"{chosen_model or chosen_adapter} may train on what it is sent, so it needs the user's approval "
+                     "in a chat. Subagents can't use it; pick another model or combo.",
+            "adapter": chosen_adapter, "model": chosen_model, "trace": trace,
+        }
+
     ws_path = str(Path(workspace).expanduser().resolve()) if workspace else str(Path(kb_root).resolve())
     eff_mode = mode if mode in ("plan", "edit") else "plan"
 
@@ -156,6 +166,7 @@ async def dispatch_subagent(
         else:
             os.environ["KB_SUBAGENT_DEPTH"] = prev_depth
 
+    usage = normalize_usage(usage)
     elapsed = round(time.monotonic() - started, 2)
     output = "".join(chunks).strip()
     qm.record_usage(
@@ -166,15 +177,12 @@ async def dispatch_subagent(
         reply_chars=len(output),
     )
 
-    inp = int(float(usage.get("input_tokens") or usage.get("input") or usage.get("prompt_tokens") or 0))
-    outp = int(float(usage.get("output_tokens") or usage.get("output") or usage.get("completion_tokens") or 0))
-    tot = int(float(usage.get("total_tokens") or usage.get("total") or 0))
     cost = estimate_cost(
         chosen_adapter,
         chosen_model,
-        input_tokens=inp,
-        output_tokens=outp,
-        total_tokens=tot,
+        input_tokens=int(usage.get("input_tokens") or 0),
+        output_tokens=int(usage.get("output_tokens") or 0),
+        cached_tokens=int(usage.get("cached_tokens") or 0),
         content_chars=len(clean_prompt) + len(output),
     )
 

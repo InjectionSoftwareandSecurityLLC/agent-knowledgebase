@@ -140,6 +140,7 @@
         <button id="kb-combos-refresh" type="button" class="btn ghost sm">↻ Refresh</button>
       </div>
       <p class="kb-p5-sub">Ordered <code>adapter/model</code> chains walked for auto chats, quota fallback, and <code>kb-tool delegate</code>. Exhausted, busy, vetoed, and usage-credit models are skipped automatically.</p>
+      <div id="kb-combos-check" class="alert warn hidden" role="status"></div>
       <div id="kb-combos-list">Loading combos…</div>
       <div class="kb-p5-row" style="margin-top:10px">
         <div class="kb-p5-row-top">
@@ -179,7 +180,26 @@
     loadCombos();
   }
 
+  // Unknown-model alarm (model_audit.py): a model nobody has scored is never auto-picked.
+  async function checkModels() {
+    const box = document.getElementById("kb-combos-check");
+    if (!box) return;
+    let a;
+    try { a = await api("/api/combos/check"); } catch (_e) { return; }
+    const parts = [];
+    if ((a.unranked || []).length) parts.push(`Not scored yet, so never picked automatically: ${a.unranked.join(", ")}.`);
+    if ((a.missing || []).length) parts.push(`In a chain, but no agent offers it: ${a.missing.join(", ")}.`);
+    box.textContent = parts.join(" ");
+    box.classList.toggle("hidden", !parts.length);
+    // Say it once per finding, wherever the user is; after that the notice in Settings is enough.
+    const seen = parts.join(" ");
+    let last = "";
+    try { last = localStorage.getItem("kb_model_audit") || ""; localStorage.setItem("kb_model_audit", seen); } catch (_e) {}
+    if (seen && seen !== last && window.KBApp && window.KBApp.toast) window.KBApp.toast("Some models need a look: Settings > Routing Combos.", "warn", 6000);
+  }
+
   async function loadCombos() {
+    checkModels();
     const list = document.getElementById("kb-combos-list");
     if (!list) return;
     try {

@@ -49,6 +49,7 @@ Options:
                         and untracked files included. By default a git repository
                         is exported from its last commit (HEAD), so another
                         chat's unfinished work never ends up in an export.
+  --rev COMMIT          Export this commit instead of the last one (port.py uses it).
   -h, --help            Show this help.
 
 Never pushes, uploads or publishes anything. Exit code 0 on success, 1 if the
@@ -589,6 +590,7 @@ def main():
     ap.add_argument("--private", action="append", default=[])
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--worktree", action="store_true")
+    ap.add_argument("--rev", default="HEAD")
     ap.add_argument("--content-only", action="store_true")
     ap.add_argument("--with-core", action="store_true")
     ap.add_argument("--include-harness", action="store_true")
@@ -615,8 +617,8 @@ def main():
         # Export the last commit, not the working folder: parallel chats leave
         # uncommitted and untracked work around that isn't ready to share.
         try:
-            tar = subprocess.run(["git", "-C", repo, "archive", "HEAD"], capture_output=True, check=True).stdout
-            head = subprocess.run(["git", "-C", repo, "rev-parse", "--short", "HEAD"],
+            tar = subprocess.run(["git", "-C", repo, "archive", args.rev], capture_output=True, check=True).stdout
+            head = subprocess.run(["git", "-C", repo, "rev-parse", "--short", args.rev],
                                   capture_output=True, check=True, text=True).stdout.strip()
         except (OSError, subprocess.CalledProcessError) as e:
             die(f"couldn't snapshot HEAD ({e}); commit first, or use --worktree", 1)
@@ -626,7 +628,7 @@ def main():
             extract_kwargs = {"filter": "data"} if sys.version_info >= (3, 12) else {}
             tf.extractall(snap, **extract_kwargs)
         globals()["ROOT"] = snap
-        snapshot_note = f"last commit {head} (uncommitted changes not included)"
+        snapshot_note = f"{'last commit' if args.rev == 'HEAD' else 'commit'} {head} (uncommitted changes not included)"
     args.domains = [d.strip() for d in args.domains.split(",") if d.strip()]
     args.pack_files, pack_path = None, None
     if args.pack:

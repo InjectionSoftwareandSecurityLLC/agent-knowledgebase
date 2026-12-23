@@ -227,10 +227,41 @@
     }
     const res = await fetch(url, Object.assign({}, opts, { headers, credentials: "same-origin" }));
     const data = await res.json().catch(() => ({}));
+    if (res.status === 428 && !opts.asked) {
+      // The chat's model may train on what it's sent: ask, then send the same request again.
+      const sid = (url.match(/\/api\/sessions\/([^/]+)\//) || [])[1];
+      if (sid && await askTrainingApproval(data.detail)) {
+        await api(`/api/sessions/${sid}/training-approval`, { method: "POST", body: JSON.stringify({ key: res.headers.get("X-KB-Training-Key") }) });
+        return api(url, Object.assign({}, opts, { asked: true }));
+      }
+      throw new Error("Not sent. Approve the model, or pick another one.");
+    }
     if (!res.ok) {
       throw new Error(data.detail || `Request failed (${res.status})`);
     }
     return data;
+  }
+
+  function askTrainingApproval(detail) {
+    const modal = $("training-modal");
+    if (!modal) return Promise.resolve(false);
+    $("training-what").textContent = detail || "This model may train on what it is sent.";
+    modal.classList.remove("hidden");
+    const back = document.activeElement;
+    $("training-cancel-btn").focus();
+    return new Promise((resolve) => {
+      const done = (ok) => {
+        modal.classList.add("hidden");
+        document.removeEventListener("keydown", onKey, true);
+        if (back && back.focus) back.focus();
+        resolve(ok);
+      };
+      const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); } };
+      document.addEventListener("keydown", onKey, true);
+      $("training-approve-btn").onclick = () => done(true);
+      $("training-cancel-btn").onclick = () => done(false);
+      modal.onclick = (e) => { if (e.target === modal) done(false); };
+    });
   }
 
   // ------------------------------------------------------------------ Mobile Visual Viewport & Auto-Grow
@@ -330,6 +361,7 @@
   // Small public surface for sibling modules (voice.js).
   window.KBApp = {
     csrf: () => state.csrf || "",
+    toast: (...a) => showToast(...a),
     currentSessionId: () => state.currentSessionId,
     // Wake words for voice.js: the agent name and its aliases from Settings → Agent name & wake-word.
     wakeWords: () => {
@@ -1527,6 +1559,7 @@
             <span class="q-dot ${escapeHtml(st)}"></span>
             <span class="catalog-name">${escapeHtml(fam.label)}</span>
             ${billing === "usage_credits" ? `<span class="catalog-badge">usage credits</span>` : ""}
+            ${chosen.asks_first ? `<span class="catalog-badge" title="The provider may train on what it is sent. You approve it before a chat starts.">may train · asks first</span>` : ""}
           </div>
           <div class="catalog-meta">
             <span class="catalog-harness-pill">${escapeHtml(pillAid)}</span>
@@ -1954,6 +1987,8 @@
     // previous chat until the (slow) POST came back. Any older openSession still loading is dropped.
     const navToken = ++state.openSeq;
     state.currentSessionId = null;
+    state.chatUsage = {};
+    renderChatUsage();
     renderSessionList();
     renderMessages([]);
     const res = await api("/api/sessions", { method: "POST", body: JSON.stringify(body) });
@@ -1985,7 +2020,9 @@
     renderMessages(data.messages || []);
     state.currentAutoResume = data.auto_resume || null;
     renderAutoResumeBanner(state.currentAutoResume);
+    state.chatUsage = data.usage || {};
     applyLiveState(data.live);
+    renderChatUsage();
     renderQueueTray((data.live && data.live.queue) || []);
     connectSessionWs(sid);
   }
@@ -2291,10 +2328,27 @@
   }
 
   function fmtTokens(usage) {
-    if (!usage || typeof usage !== "object") return "";
-    const tot = Number(usage.total_tokens || ((usage.input_tokens || 0) + (usage.output_tokens || 0)));
-    if (!tot) return "";
-    return tot >= 1000 ? `${(tot / 1000).toFixed(1)}k tok` : `${tot} tok`;
+    // Every agent's usage arrives in one shape (core/harness/usage.py): new tokens, then cached ones.
+    if (!usage || typeof usage !== "object" || !Number(usage.total_tokens)) return "";
+    const n = (v) => v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v);
+    const cached = Number(usage.cached_tokens) || 0;
+    return `${usage.estimated ? "~" : ""}${n(Number(usage.fresh_tokens) || 0)} tok${cached ? ` + ${n(cached)} cached` : ""}`;
+  }
+
+  // The open chat's total: finished replies (from the server) plus the running turn.
+  function renderChatUsage() {
+    const el = $("chat-usage");
+    if (!el) return;
+    const base = state.chatUsage || {};
+    const live = state.isStreaming && state.liveBuf ? state.liveBuf.usage || {} : {};
+    const sum = {};
+    for (const k of ["fresh_tokens", "cached_tokens", "total_tokens"]) sum[k] = (Number(base[k]) || 0) + (Number(live[k]) || 0);
+    sum.estimated = Boolean(base.estimated || live.estimated);
+    const txt = fmtTokens(sum);
+    const missing = (base.replies || 0) - (base.replies_counted || 0);
+    el.textContent = txt ? `This chat: ${txt}${missing > 0 ? ` · ${missing} older ${missing === 1 ? "reply" : "replies"} not counted` : ""}` : "";
+    el.title = "New tokens (input and output), then input re-read from the provider's cache. ~ marks an estimate.";
+    el.classList.toggle("hidden", !txt);
   }
 
   function renderChecklistHtml(checklist) {
@@ -2363,7 +2417,10 @@
       : (Array.isArray(legacyTools) ? legacyTools.map((t, i) => ({ id: `l-${i}`, label: t, state: isLive ? "active" : "done", detail: "" })) : []);
     const chkHtml = renderChecklistHtml(checklist);
     const notes = Array.isArray(narration) ? narration.filter((n) => n && n.text) : [];
-    if (!stepList.length && !chkHtml && !notes.length) return "";
+    if (!stepList.length && !chkHtml && !notes.length) {
+      const line = [durationSec ? fmtElapsed(durationSec) : "", fmtTokens(usage)].filter(Boolean).join(" · ");
+      return line && !isLive ? `<div class="reply-usage">${escapeHtml(line)}</div>` : "";
+    }
 
     const parts = [];
     if (stepList.length) parts.push(`${stepList.length} step${stepList.length === 1 ? "" : "s"}`);
@@ -2478,6 +2535,7 @@
     if (timerEl && b.startedAt) timerEl.textContent = fmtElapsed((Date.now() / 1000) - b.startedAt);
     const tokEl = $("live-tokens");
     if (tokEl) tokEl.textContent = fmtTokens(b.usage);
+    renderChatUsage();
 
     const actEl = $("live-activity");
     if (actEl) {
@@ -2692,6 +2750,16 @@
       } else if (ev.type === "assistant_message") {
         removeInlineLiveEl();
         appendMessageEl(ev.message);
+        {
+          const u = (ev.message && ev.message.meta && ev.message.meta.usage) || {};
+          const c = state.chatUsage = Object.assign({}, state.chatUsage);
+          for (const k of ["fresh_tokens", "cached_tokens", "total_tokens"]) c[k] = (Number(c[k]) || 0) + (Number(u[k]) || 0);
+          c.estimated = Boolean(c.estimated || u.estimated);
+          c.replies = (c.replies || 0) + 1;
+          c.replies_counted = (c.replies_counted || 0) + (u.total_tokens ? 1 : 0);
+          if (state.liveBuf) state.liveBuf.usage = {};
+          renderChatUsage();
+        }
         if (state.voiceReplyFor && state.voiceReplyFor === state.currentSessionId && window.HermesVoice) {
           state.voiceReplyFor = null;
           window.HermesVoice.speak((ev.message && ev.message.content) || "");
@@ -2811,10 +2879,16 @@
         body: JSON.stringify({ message_id: prevUser.id, restore_files: false }),
       });
       renderMessages(rew.messages || []);
-      await api(`/api/sessions/${state.currentSessionId}/prompt`, {
-        method: "POST",
-        body: JSON.stringify({ prompt: prevUser.content }),
-      });
+      try {
+        await api(`/api/sessions/${state.currentSessionId}/prompt`, {
+          method: "POST",
+          body: JSON.stringify({ prompt: prevUser.content }),
+        });
+      } catch (ex) {
+        $("chat-input").value = prevUser.content;  // already rewound: don't lose the message
+        autoResizeComposer();
+        throw ex;
+      }
       showToast("Regenerating response...", "ok", 2200);
     } catch (ex) {
       showToast(ex.message, "err");

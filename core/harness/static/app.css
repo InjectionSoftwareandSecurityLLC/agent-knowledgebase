@@ -598,6 +598,9 @@
   .queue-item { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; line-height: 1.35; }
   .queue-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .queue-item .btn { flex: none; }
+  .chat-usage, .reply-usage { font: 11.5px/1.4 var(--font-mono); color: var(--muted); }
+  .chat-usage { max-width: 860px; margin: 0 auto; padding: 4px 14px 0; text-align: right; overflow-wrap: anywhere; }
+  .reply-usage { margin: 2px 0 6px; }
 
   .composer-toolbar {
     display: flex;

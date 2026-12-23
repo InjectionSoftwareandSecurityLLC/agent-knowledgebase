@@ -411,7 +411,11 @@ def _print_human(cmd: str, res: dict[str, Any]) -> None:
         for k, v in (res.get("by_kind") or {}).items():
             print(f"  {k:<14} events={v['events']:<4} saved={v['saved_chars']}/{v['orig_chars']} chars")
     elif cmd == "combos":
-        if "trace" in res:
+        if "check" in res:
+            for key, what in (("unranked", "Not scored (add to quota.FAMILIES)"), ("missing", "In a chain, but no agent offers it"),
+                              ("unpriced", "No price in pricing.json")):
+                print(f"{what}: " + (", ".join(res.get(key) or []) or "none"))
+        elif "trace" in res:
             picked = res.get("picked")
             pstr = f"{picked['adapter']}/{picked['model']} ({picked.get('status')})" if picked else "NONE"
             print(f"Combo '{res.get('combo')}' -> {pstr} [source={res.get('source')}]")
@@ -601,6 +605,7 @@ def main(argv: list[str] | None = None) -> int:
     p_cmbset.add_argument("entries", nargs="+", help="Ordered adapter/model entries (e.g. claude/sonnet agy/gemini-4-neon-medium).")
     p_cmbr = cmb_sub.add_parser("reset", parents=[common], help="Reset a combo back to built-in default (or delete custom).")
     p_cmbr.add_argument("name", help="Combo name.")
+    cmb_sub.add_parser("check", parents=[common], help="List models nobody has scored, chain entries no agent offers, and missing prices.")
     p_cmbt = cmb_sub.add_parser("test", parents=[common], help="Dry-run a combo against live quota and cooldown state.")
     p_cmbt.add_argument("name", nargs="?", default="general", help="Combo name (default: general).")
     p_cmbt.add_argument("--exclude", action="append", default=[], help="Exclude adapter or adapter/model (repeatable).")
@@ -856,6 +861,16 @@ def main(argv: list[str] | None = None) -> int:
                 cfg.save()
                 eff = get_combos(cfg.data)
                 res = {"ok": True, "name": cname, "entries": [format_entry(e) for e in eff.get(cname, [])]}
+            elif args.cmb_cmd == "check":
+                from core.harness.model_audit import audit_models
+                reg = AdapterRegistry()
+                qm = QuotaManager(cfg.config_dir)
+                qm.billing_prefs = dict((cfg.data.get("adapters") or {}).get("billing") or {})
+                overrides = (cfg.data.get("adapters") or {}).get("binary_overrides") or {}
+                detected = reg.detect_all(overrides)
+                enabled = (cfg.data.get("adapters") or {}).get("enabled") or None
+                audit = audit_models(detected, qm.snapshot_all(reg, detected, overrides, False), get_combos(cfg.data), enabled)
+                res = {**audit, "ok": True, "check": "ok" if audit["ok"] else "attention"}
             elif args.cmb_cmd == "test":
                 reg = AdapterRegistry()
                 qm = QuotaManager(cfg.config_dir / "quota_state.json")

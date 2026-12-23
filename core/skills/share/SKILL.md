@@ -43,6 +43,13 @@ core/skills/share/share.py --domains engineering --content-only --out ~/exports/
 
 **Packs** are curated sets across domains, for giving someone one topic rather than whole domains. A pack is a Markdown file in [`packs/`](packs/README.md): who it's for, where to start, and its paths as list lines (`` - `skills/<d>/<s>/` ``). `--pack NAME` exports those paths, the articles each chosen skill's `wiki:` header names, and the routers and indexes above them (rows for anything outside the pack are dropped), **content-only by default** (no `core/`, no `AGENTS.md`/`CLAUDE.md`/`README.md`). Labels still apply, and the pack file becomes the export's `PACK.md`. Write a pack's links relative to the pack file; the export rebases them. Pass `--with-core` only if the recipient should receive the KB's own core conventions and scripts (still excluding `core/harness/` and `core/third_party/` unless `--include-harness` is passed).
 
+**Carrying a fix to an existing open-source checkout:** use [`port.py`](port.py), not a new export, which would overwrite the public copy's own commits. It exports both private commits the same way, applies only the difference, merges files the public copy has changed, lists conflicts, and stops on a possible leak. Then it runs the unit tests there and reports new failures. It never commits; review the diff and commit yourself.
+
+```sh
+core/skills/share/port.py <commit before the change> --to ~/exports/kb-oss --dry-run
+.venv/bin/python core/skills/share/port.py <commit before the change> --to ~/exports/kb-oss   # .venv: its tests need pytest
+```
+
 - `--declare LABEL[:PATH]` covers `attributed` and `personal`, everywhere or under one path. `--private FILE` runs the triple confirmation in the terminal; an agent must still ask the maintainer the three times itself and never answer for them.
 - Templates are always exported (their label is for the files made from them).
 - If `core/identity.md` isn't declared, the export gets a blank identity file for the recipient instead.

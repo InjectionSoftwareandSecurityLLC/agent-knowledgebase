@@ -82,7 +82,7 @@ Quality varied more by agent than by model. One Sonnet agent invented quotations
 
 ### Current models (checked 2026-12-23)
 
-The routing chains live in `default_combos` in [models.json](../../harness/models.json) and the family scores in [quota.py](../../harness/quota.py); change those when a model ships, not this summary.
+The routing chains live in `default_combos` in [models.json](../../harness/models.json) and the family scores in [quota.py](../../harness/quota.py); change those when a model ships, not this summary. `kb-tool combos check` lists models nobody has scored yet, which are never picked automatically.
 
 - **Opus 5.6** leads the lineup: 57.6 on FrontierCode 2.0 against 47.3 for Opus 5.5 ([Anthropic](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6), the vendor's own numbers).
 - **Sonnet 5.6 against Opus 5.5:** ahead on FrontierCode (52.1 to 47.3), level on the independent [Terminal-Bench 4.1 run](https://www.vals.ai/benchmarks/terminal-bench-4-1) (62.6 to 62.1) at about a seventh of the cost, and behind on ProgramBench (80.5 to 91.2, [llm-stats](https://llm-stats.com/blog/research/claude-opus-5-6-sonnet-5-6-launch)). So give coding subagents Sonnet 5.6. The `code` chain for a main chat starts with Opus 5.6 at medium effort, then Sonnet 5.6 at high.

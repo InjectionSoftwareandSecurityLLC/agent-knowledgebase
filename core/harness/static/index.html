@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>KB// Harness</title>
-  <link rel="stylesheet" href="/static/app.css?v=20261223a" />
+  <link rel="stylesheet" href="/static/app.css?v=20261223b" />
   <link rel="stylesheet" href="/static/theme.css?v=20261223a" />
   <link rel="stylesheet" href="/static/live.css?v=20261219a" />
 </head>
@@ -401,6 +401,7 @@
                 </div>
               </div>
             </form>
+            <div id="chat-usage" class="chat-usage hidden"></div>
           </div>
         </div>
       </section>
@@ -870,6 +871,19 @@
     </div>
   </div>
 
+  <!-- Approval for a model that may train on what it's sent -->
+  <div id="training-modal" class="modal-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="training-title" aria-describedby="training-what training-scope">
+    <div class="modal-card">
+      <h2 id="training-title">This model may train on your data</h2>
+      <p id="training-what"></p>
+      <p id="training-scope" class="muted small">It receives your message, this chat's history, your knowledgebase rules, and any file it opens while working. Use it for material you'd be happy to make public. This approval covers only this chat on this model.</p>
+      <div class="btn-row" style="margin-top:14px">
+        <button id="training-cancel-btn" type="button" class="btn ghost">Don't send</button>
+        <button id="training-approve-btn" type="button" class="btn primary">Approve and send</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Live Workspace Diff Modal -->
   <div id="diff-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Workspace diff">
     <div class="modal-card modal-wide">
@@ -892,7 +906,7 @@
   <script src="/static/complete.js?v=20261217n"></script>
   <script src="/static/theme.js?v=20261217n"></script>
   <script src="/static/mobile_nav.js?v=20261219c"></script>
-  <script src="/static/app.js?v=20261223a"></script>
+  <script src="/static/app.js?v=20261223b"></script>
   <script src="/static/wake_local.js?v=20261221a"></script>
   <script src="/static/voice.js?v=20261222b"></script>
   <script src="/static/live.js?v=20261222c"></script>

@@ -173,6 +173,10 @@ class RunRequest:
     current_theme: str = ""
     # Pre-routed KB tool output (computed in Python by pre_router.py before spawning the agent).
     pre_routed_context: str = ""
+    training_ok: bool = False  # the user approved this model, which may train on prompts, for this chat
+    # Claude reports subagents' tokens only in a figure that grows over the whole CLI session: its
+    # value after the previous turn, or None if unknown (then only the main agent is counted).
+    usage_baseline: dict | None = None
 
 
 @dataclasses.dataclass
@@ -547,6 +551,12 @@ class BaseAdapter(abc.ABC):
     @abc.abstractmethod
     def detect(self, override_path: str | None = None) -> dict:
         """Return {'available': bool, 'binary': str|None, 'version': str, 'models': list[dict]}."""
+
+    def may_train(self, model: str) -> bool:
+        """True if the provider may train on what this model is sent. The harness then asks the user
+        to approve it before a chat's first turn on it, and `stream` must refuse without
+        `req.training_ok`."""
+        return False
 
     def get_quota(self, override_path: str | None = None) -> dict:
         """Return live usage-window / auth readiness info for this adapter.

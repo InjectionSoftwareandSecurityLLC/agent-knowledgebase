@@ -45,7 +45,7 @@ MAX_RETRY_EVENTS = 2
 # Free Zen models whose provider keeps no data and does not train on it, per
 # https://opencode.ai/docs/zen/ ("Free models" and "Privacy", read 2026-12-17).
 # Other free models (e.g. Big Pickle, Iceman, Flint) "may" use prompts to improve
-# the model during their free period: keep private material off them.
+# the model during their free period: the user approves each chat before one starts.
 CLAIMS_PLUGIN = str(Path(__file__).with_name("opencode_claims_plugin.js"))
 ZERO_RETENTION_FREE = ("opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free")
 DEFAULT_MODEL = ZERO_RETENTION_FREE[0]
@@ -56,7 +56,9 @@ FALLBACK_MODELS = [
     "opencode/big-pickle",
 ]
 
-# Keep the maintainer's instructions and skills away from a run: no CLAUDE.md, no project
+TRAINING_REFUSED = "{model} may train on what it is sent. Open a chat on it in the harness and approve it there first."
+
+# For the recovery ping. Keep the maintainer's instructions and skills away from a run: no CLAUDE.md, no project
 # AGENTS.md, and no skill list (names and descriptions alone are ~40k tokens, and some are private).
 NO_RULES_ENV = {
     "OPENCODE_DISABLE_CLAUDE_CODE": "1",
@@ -240,6 +242,9 @@ class OpenCodeAdapter(BaseAdapter):
     display_name = "OpenCode (opencode)"
     description = "OpenCode coding agent — free Zen models (no login) plus any configured provider, via `opencode run --format json`."
 
+    def may_train(self, model: str) -> bool:
+        return (model or "").startswith("opencode/") and model not in ZERO_RETENTION_FREE
+
     def detect(self, override_path: str | None = None) -> dict:
         binary = _find_binary(override_path)
         if not binary:
@@ -310,7 +315,7 @@ class OpenCodeAdapter(BaseAdapter):
                 if prov == "opencode":
                     n = "free · zero-retention" if mid in ZERO_RETENTION_FREE else "free · may train on prompts"
                 model_quota[mid] = {"group": bucket["group"], "remaining": None, "status": status, "note": n}
-                if prov == "opencode" and mid not in ZERO_RETENTION_FREE:
+                if self.may_train(mid):
                     model_quota[mid]["auto_eligible"] = False  # never auto-pick a model that may train on prompts
 
         return {
@@ -366,6 +371,10 @@ class OpenCodeAdapter(BaseAdapter):
             yield StreamEvent(type="error", text="OpenCode (`opencode`) is not installed or not found.")
             return
 
+        if self.may_train(req.model) and not req.training_ok:
+            yield StreamEvent(type="error", text=TRAINING_REFUSED.format(model=req.model))
+            return
+
         cmd = [binary, "run", "--format", "json"]
         # Never fall through to OpenCode's own default (may be a training-eligible free model).
         cmd.extend(["-m", safe_cli_token(req.model or DEFAULT_MODEL, "model")])
@@ -388,14 +397,9 @@ class OpenCodeAdapter(BaseAdapter):
         last_text = ""
         seen_session = False
         # One step_finish per model request; its tokens feed the harness's per-model usage stats.
-        usage = {"requests": 0, "input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0, "total_tokens": 0}
+        usage = {"requests": 0, "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0}
         model_used = req.model or DEFAULT_MODEL
         extra_env: dict[str, str] = {}
-        if model_used.startswith("opencode/") and model_used not in ZERO_RETENTION_FREE:
-            # Training-eligible free model: don't load CLAUDE.md/AGENTS.md, whose session-start
-            # rule makes the agent read private KB files (state.md, tasks.md).
-            extra_env = dict(NO_RULES_ENV)
-            yield StreamEvent(type="status", text=f"{model_used} may train on prompts — KB instructions not loaded.")
         if (req.parallel_dir and req.mode != "plan") or req.kb_root:
             # Per-run plugin enforces parallel-chat file claims and KB tool guard before tools run.
             cfg: dict = {}
@@ -405,8 +409,6 @@ class OpenCodeAdapter(BaseAdapter):
                     cfg = {}
             except ValueError:
                 cfg = {}
-            if "OPENCODE_DISABLE_CLAUDE_CODE" in extra_env:
-                cfg["permission"] = {"skill": {"*": "deny"}}  # also hides skills linked outside ~/.claude
             cfg["plugin"] = list(cfg.get("plugin") or []) + [Path(CLAIMS_PLUGIN).as_uri()]
             extra_env.update({
                 "OPENCODE_CONFIG_CONTENT": json.dumps(cfg),
@@ -542,11 +544,11 @@ class OpenCodeAdapter(BaseAdapter):
                                     return int(v or 0)
                                 except (TypeError, ValueError):
                                     return 0
+                            cache = tok.get("cache") if isinstance(tok.get("cache"), dict) else {}
                             usage["requests"] += 1
-                            usage["input_tokens"] += _n(tok.get("input"))
-                            usage["output_tokens"] += _n(tok.get("output"))
-                            usage["reasoning_tokens"] += _n(tok.get("reasoning"))
-                            usage["total_tokens"] += _n(tok.get("total")) or _n(tok.get("input")) + _n(tok.get("output"))
+                            usage["input_tokens"] += _n(tok.get("input")) + _n(cache.get("write"))
+                            usage["output_tokens"] += _n(tok.get("output")) + _n(tok.get("reasoning"))  # reported apart
+                            usage["cached_tokens"] += _n(cache.get("read"))
                             yield StreamEvent(type="usage", data=dict(usage))
                     elif etype == "error":
                         emitted = True

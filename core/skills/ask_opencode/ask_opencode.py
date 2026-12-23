@@ -37,6 +37,14 @@ from pathlib import Path
 DEFAULT_MODEL = os.environ.get("ASK_OPENCODE_MODEL", "opencode/deepseek-v4.1-flash-free")
 
 
+NO_TRAINING = ("opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free")
+
+
+def needs_approval(model: str) -> bool:
+    """In a harness chat, only the user may approve a model that may train on what it is sent."""
+    return bool(os.environ.get("KB_HARNESS_KB_ROOT")) and model.startswith("opencode/") and model not in NO_TRAINING
+
+
 def child_env(workdir: str | None = None) -> dict[str, str]:
     """Run OpenCode with no inherited CLAUDE.md / AGENTS.md: the brief is the whole context.
 
@@ -441,6 +449,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.summarize:
         return cmd_summarize(Path(args.summarize), model=args.model)
+    if needs_approval(args.model):
+        eprint(f"{args.model} may train on what it is sent. Only the user can approve that: open a harness chat on it.")
+        return 2
 
     try:
         prompt = read_prompt(args)

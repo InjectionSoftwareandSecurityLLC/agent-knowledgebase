@@ -14,6 +14,7 @@ from typing import Any
 
 from .config import DEFAULT_CONFIG_DIR
 from .quota import USAGE_FILE_NAME, parse_model
+from .usage import normalize_usage
 
 PRICING_PATH = Path(__file__).resolve().parent / "pricing.json"
 
@@ -187,10 +188,11 @@ def _session_rollups(db_path: Path, days: int, pricing: dict[str, Any], limit: i
                 usage = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
                 aid = str(meta.get("adapter") or r["adapter"] or "")
                 mid = str(meta.get("model") or r["model"] or "")
-                inp = int(float(usage.get("input_tokens") or usage.get("input") or usage.get("prompt_tokens") or 0))
-                outp = int(float(usage.get("output_tokens") or usage.get("output") or usage.get("completion_tokens") or 0))
-                cached = int(float(usage.get("cache_read_input_tokens") or usage.get("cached_tokens") or 0))
-                tot = int(float(usage.get("total_tokens") or usage.get("total") or 0))
+                usage = normalize_usage(usage)
+                inp = int(usage.get("input_tokens") or 0)
+                outp = int(usage.get("output_tokens") or 0)
+                cached = int(usage.get("cached_tokens") or 0)
+                tot = int(usage.get("total_tokens") or 0)
                 est = estimate_cost(
                     aid,
                     mid,

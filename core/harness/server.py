@@ -109,7 +109,9 @@ from .combos import (
     validate_combo_name,
 )
 from .costs import summarize_costs
+from .model_audit import audit_models
 from .store import SessionStore
+from .usage import chat_usage, estimate_usage, normalize_usage
 from .themes import (
     appearance_from,
     normalize_custom_color,
@@ -302,6 +304,15 @@ class SendPromptRequest(BaseModel):
     force: bool = False
     queue: bool = False
     voice: bool = False  # spoken turn: reply as the KB Assistant voice persona, briefly
+
+
+class TrainingApprovalRequest(BaseModel):
+    key: str = Field(min_length=1)
+
+
+def training_key(sess: dict) -> str:
+    """What an approval covers: this chat, on this model, in this workspace. Changing either asks again."""
+    return f"{sess.get('adapter')}|{sess.get('model') or ''}|{sess.get('workspace_id')}"
 
 
 class RewindRequest(BaseModel):
@@ -498,6 +509,23 @@ class SessionHub:
             "queue": list(self.queued_prompts.get(session_id) or []),
         }
 
+    async def require_training_ok(self, sess: dict) -> bool:
+        """Whether this chat's model may train on what it is sent; refuses (428) until the user has
+        approved it. Checked before anything is saved or a running turn is interrupted."""
+        if self.quota_mgr is None:
+            return False
+        overrides = (self.cfg.data.get("adapters") or {}).get("binary_overrides") or {}
+        aid, model = sess["adapter"], sess.get("model", "")
+        if not await asyncio.to_thread(self.quota_mgr.may_train, self.registry, aid, model, overrides.get(aid)):
+            return False
+        if sess.get("training_ok") != training_key(sess):
+            raise HTTPException(
+                status_code=428,
+                detail=f"{model or aid} may train on what it is sent. Approve it for this chat before it starts.",
+                headers={"X-KB-Training-Key": training_key(sess)},
+            )
+        return True
+
     async def enqueue_prompt(
         self,
         session_id: str,
@@ -657,6 +685,9 @@ class SessionHub:
         voice: bool = False,
     ) -> dict:
         interrupted: dict | None = None
+        cur = self.store.get_session(session_id)
+        if cur and not (json.loads(cur.get("primary_json") or "{}").get("adapter")):
+            await self.require_training_ok(cur)
         if force and self.is_running(session_id):
             old_buf = self.active_buffers.get(session_id)
             if isinstance(old_buf, dict):
@@ -697,6 +728,7 @@ class SessionHub:
             if not adapter:
                 raise HTTPException(status_code=400, detail=f"Unknown adapter: {sess['adapter']}")
 
+            await self.require_training_ok(sess)
             existing = self.store.list_messages(session_id, limit=2)
             if not existing and sess["title"] in ("New chat", ""):
                 short = " ".join(prompt.strip().split())[:64]
@@ -760,6 +792,28 @@ class SessionHub:
         await self.broadcast(sid, {"type": "status", "text": note})
         if other:
             await self.broadcast(other, {"type": "status", "text": f"⚠ Parallel clash: the chat \"{title or sid[:8]}\" also edited {path}."})
+
+    @staticmethod
+    def _estimate_turn(req: RunRequest, buf: dict) -> dict:
+        read = sum(len(str(s.get("output") or "")) for s in buf["steps"])
+        return estimate_usage(len(req.prompt or "") + read, len(buf["text"]))
+
+    def _usage_baseline(self, sid: str, backend_sid: str) -> dict | None:
+        """The CLI session's running token count after the last turn ({} for a new session)."""
+        if not backend_sid:
+            return {}
+        last = next((m for m in reversed(self.store.list_messages(sid, limit=2000)) if m["role"] == "assistant"), None)
+        return (((last or {}).get("meta") or {}).get("usage") or {}).get("session_usage")
+
+    async def _start_queued(self, sid: str, item: dict) -> None:
+        try:
+            await self.start_turn(sid, item["prompt"], explicit_allow_push=bool(item.get("allow_push")),
+                                  force=False, voice=bool(item.get("voice")))
+        except HTTPException as exc:
+            # Keep the message: it waits in the tray until the user sends it.
+            self.queued_prompts[sid].insert(0, item)
+            await self.broadcast(sid, {"type": "queue_updated", "session_id": sid, "queue": list(self.queued_prompts[sid])})
+            await self.broadcast(sid, {"type": "status", "text": f"Queued message not sent: {exc.detail}"})
 
     def _safe_add_message(self, sid: str, role: str, content: str, meta: dict | None = None) -> dict | None:
         try:
@@ -873,6 +927,8 @@ class SessionHub:
                 theme_token=theme_token,
                 current_theme=(self.store.get_session(sid) or sess).get("theme", "core"),
                 pre_routed_context=pre_ctx,
+                training_ok=bool(sess.get("training_ok")) and sess["training_ok"] == training_key(sess),
+                usage_baseline=self._usage_baseline(sid, new_backend_sid),
             )
 
             saw_rate_limit = False
@@ -930,14 +986,19 @@ class SessionHub:
                             buf["steps"].append(step_entry)
                             buf["tools"].append(step_entry["label"])
                         await self.broadcast(sid, {"type": "tool", "text": step_entry["label"], "data": step_entry})
+                        if not buf["usage"] or buf["usage"].get("estimated"):
+                            # This agent hasn't reported tokens (some only do at the end): show an estimate.
+                            buf["usage"] = self._estimate_turn(req, buf)
+                            await self.broadcast(sid, {"type": "usage", "data": buf["usage"]})
                     elif ev.type == "checklist":
                         steps_list = (ev.data or {}).get("steps") or []
                         buf["checklist"] = steps_list
                         await self.broadcast(sid, {"type": "checklist", "data": {"steps": steps_list}})
                     elif ev.type == "usage":
-                        if isinstance(ev.data, dict):
-                            buf["usage"] = ev.data
-                            await self.broadcast(sid, {"type": "usage", "data": ev.data})
+                        counted = normalize_usage(ev.data)
+                        if counted:
+                            buf["usage"] = counted
+                            await self.broadcast(sid, {"type": "usage", "data": counted})
                     elif ev.type in ("error", "status"):
                         if ev.type == "error" and self.quota_mgr and classify_provider_error(ev.text) == "overloaded":
                             if not saw_overload and not overload_tries:
@@ -1004,7 +1065,11 @@ class SessionHub:
                 buf["seg"] += note
                 await self.broadcast(sid, {"type": "provider_busy", "data": {"adapter": adapter.id, "model": sess.get("model", ""), "cooldown": rate_limit_cd, "text": overload_text[:300]}})
 
-            if self.quota_mgr and not cancel_ev.is_set() and (buf["text"].strip() or buf["steps"]) \
+            if (not buf["usage"] or buf["usage"].get("estimated")) and (buf["text"].strip() or buf["steps"]) and not saw_rate_limit:
+                buf["usage"] = self._estimate_turn(req, buf)
+            # A stopped turn still spent its tokens, so it counts when the agent reported any.
+            if self.quota_mgr and (not cancel_ev.is_set() or (buf["usage"] and not buf["usage"].get("estimated"))) \
+                    and (buf["text"].strip() or buf["steps"]) \
                     and (rate_limit_cd or {}).get("kind") != "overloaded":
                 try:
                     self.quota_mgr.record_usage(
@@ -1170,7 +1235,7 @@ class SessionHub:
             partial = (buf.get("text") or "").strip()
             tag = "*(Interrupted by a new message.)*" if buf.get("interrupted") else "*(Turn cancelled.)*"
             saved = self._safe_add_message(sid, "assistant", (partial + "\n\n" if partial else "") + tag,
-                                           meta={"cancelled": True})
+                                           meta={"cancelled": True, "usage": buf.get("usage") or {}, "adapter": adapter.id, "model": sess.get("model", "")})
             if saved is not None:
                 await self.broadcast(sid, {"type": "assistant_message", "message": saved})
         except Exception as exc:
@@ -1198,13 +1263,7 @@ class SessionHub:
                     "session_id": sid,
                     "queue": list(self.queued_prompts[sid]),
                 })
-                asyncio.create_task(self.start_turn(
-                    sid,
-                    nxt["prompt"],
-                    explicit_allow_push=bool(nxt.get("allow_push")),
-                    force=False,
-                    voice=bool(nxt.get("voice")),
-                ))
+                asyncio.create_task(self._start_queued(sid, nxt))
 
 
 # --------------------------------------------------------------- FastAPI app factory
@@ -1282,6 +1341,12 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
                         try:
                             await hub.start_turn(sid, item["resume_prompt"], explicit_allow_push=False)
                             await hub.broadcast(sid, {"type": "status", "text": "Auto-resumed after quota refresh!"})
+                        except HTTPException as exc:
+                            if exc.status_code == 428:
+                                store.cancel_resume(sid)  # needs the user's approval; don't keep retrying
+                                store.update_session(sid, status="idle")
+                            else:
+                                store.mark_resume_status(sid, "waiting")
                         except Exception:
                             # If busy/transient error, put back in waiting for next tick.
                             store.mark_resume_status(sid, "waiting")
@@ -1474,7 +1539,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         js_assets=[
             "/static/chat_search.js?v=20261221a",
             "/static/chat_rename.js?v=20261221a",
-            "/static/combos_costs.js?v=20261221b",
+            "/static/combos_costs.js?v=20261223a",
             "/static/settings_ui.js?v=20261221b",
             "/static/file_manage.js?v=20261221a",
         ],
@@ -2068,6 +2133,14 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             "overrides": list((cfg.data.get("combos") or {}).keys()),
         }
 
+    @app.get("/api/combos/check")
+    async def api_check_combos(request: Request):
+        require_auth(request, cfg.data["auth"])
+        overrides = (cfg.data.get("adapters") or {}).get("binary_overrides") or {}
+        detected = await asyncio.to_thread(registry.detect_all, overrides)
+        quotas = await asyncio.to_thread(quota_mgr.snapshot_all, registry, detected, overrides, False)
+        return audit_models(detected, quotas, get_combos(cfg.data), _enabled_adapters(detected))
+
     @app.post("/api/combos/test")
     async def api_test_combo(body: ComboTestRequest, request: Request):
         require_auth(request, cfg.data["auth"], check_csrf=True)
@@ -2241,6 +2314,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         return {
             "session": sess,
             "messages": store.list_messages(session_id, include_compacted=include_compacted),
+            "usage": chat_usage(store.list_messages(session_id, limit=5000, include_compacted=True)),
             "live": hub.live_state(session_id),
             "auto_resume": store.get_resume(session_id),
             "concurrency": conc.snapshot(),
@@ -2303,6 +2377,17 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             raise HTTPException(status_code=404, detail="Session not found.")
         return {"ok": True, "session": sess}
 
+    @app.post("/api/sessions/{session_id}/training-approval")
+    async def approve_training(session_id: str, body: TrainingApprovalRequest, request: Request):
+        """The user's button: this chat may use a model that may train on what it is sent."""
+        require_auth(request, cfg.data["auth"], check_csrf=True)
+        sess = store.get_session(session_id)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        if body.key != training_key(sess):
+            raise HTTPException(status_code=409, detail="The chat's model or workspace changed. Send the message again.")
+        return {"ok": True, "session": store.update_session(session_id, training_ok=body.key)}
+
     @app.post("/api/sessions/{session_id}/prompt")
     async def send_prompt(session_id: str, body: SendPromptRequest, request: Request):
         require_auth(request, cfg.data["auth"], check_csrf=True)
@@ -2334,6 +2419,9 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
     @app.post("/api/sessions/{session_id}/queue/{item_id}/force")
     async def force_queued_prompt(session_id: str, item_id: str, request: Request):
         require_auth(request, cfg.data["auth"], check_csrf=True)
+        sess = store.get_session(session_id)
+        if sess:
+            await hub.require_training_ok(sess)  # before the message leaves the queue
         removed = await hub.remove_queued(session_id, item_id)
         if not removed:
             raise HTTPException(status_code=404, detail="Queued message not found.")
@@ -2523,8 +2611,8 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         prompt = (item or {}).get("resume_prompt") or (
             "Continue where you left off on the previous task without redoing completed work, and finish cleanly."
         )
-        store.cancel_resume(session_id)
         msg = await hub.start_turn(session_id, prompt, explicit_allow_push=False)
+        store.cancel_resume(session_id)
         return {"ok": True, "message": msg}
 
     @app.delete("/api/sessions/{session_id}/auto-resume")

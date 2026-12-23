@@ -18,6 +18,7 @@ from typing import AsyncIterator
 from zoneinfo import ZoneInfo
 
 from ..quota import EFFORT_LABELS, EFFORT_ORDER, classify_remaining, format_reset_eta, format_reset_when
+from ..usage import UsageMeter, add_usage, normalize_usage
 from .base import (
     CLAIMS_SCRIPT,
     STREAM_LIMIT,
@@ -58,6 +59,30 @@ DEFAULT_MODELS = (
     + _effort_variants("claude-opus-5-5", "Opus 5.5")
     + _effort_variants("claude-sonnet-5-5", "Sonnet 5.5")
 )
+
+
+def _turn_usage(result: dict, baseline: dict | None) -> dict:
+    """This turn's tokens from the final report.
+
+    `usage` covers this turn's main agent only. `modelUsage` includes subagents but keeps growing
+    over a resumed session, so the turn is its increase since the last turn (`session_usage`).
+    """
+    out = normalize_usage(result.get("usage"))
+    session = add_usage([
+        {"input_tokens": m.get("inputTokens"), "output_tokens": m.get("outputTokens"),
+         "cached_tokens": m.get("cacheReadInputTokens"), "cache_write_tokens": m.get("cacheCreationInputTokens")}
+        for m in (result.get("modelUsage") or {}).values() if isinstance(m, dict)
+    ])
+    if session and baseline is not None:
+        keys = ("input_tokens", "output_tokens", "cached_tokens")
+        grown = {k: session[k] - int(baseline.get(k) or 0) for k in keys}
+        if all(grown[k] >= int(out.get(k) or 0) for k in keys):
+            out = normalize_usage(grown)
+    if out:
+        out["requests"] = int(result.get("num_turns") or 0)
+        if session:
+            out["session_usage"] = {k: session[k] for k in ("input_tokens", "output_tokens", "cached_tokens")}
+    return out
 
 
 def _alias_env() -> dict[str, str]:
@@ -514,6 +539,7 @@ class ClaudeAdapter(BaseAdapter):
         emitted = False
         sub_notes = 0
         open_steps: dict[str, dict] = {}
+        meter = UsageMeter()  # live count; the final report replaces it
         with PushGuardEnv(allow_push=req.allow_push, extra_env=_alias_env(), req=req) as env:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -550,6 +576,11 @@ class ClaudeAdapter(BaseAdapter):
                     otype = obj.get("type")
                     # Subagent traffic carries the id of the Agent/Task call that spawned it.
                     parent = obj.get("parent_tool_use_id") or ""
+                    if otype == "assistant" and isinstance((obj.get("message") or {}).get("usage"), dict):
+                        msg = obj["message"]
+                        live = meter.add((parent, msg.get("id")), msg["usage"])
+                        if live:
+                            yield StreamEvent(type="usage", data=live)
                     if otype == "assistant" and parent:
                         msg = obj.get("message") or {}
                         for blk in msg.get("content") or []:
@@ -600,10 +631,8 @@ class ClaudeAdapter(BaseAdapter):
                             yield StreamEvent(type="tool", text=data["label"], data=data)
                     elif otype == "result":
                         u = obj.get("usage")
-                        if isinstance(u, dict) and u:
-                            u_out = dict(u)
-                            if obj.get("num_turns"):
-                                u_out.setdefault("requests", int(obj["num_turns"]))
+                        u_out = _turn_usage(obj, req.usage_baseline) if isinstance(u, dict) and u else {}
+                        if u_out:
                             yield StreamEvent(type="usage", data=u_out)
                         if obj.get("is_error"):
                             yield StreamEvent(type="error", text=str(obj.get("result") or "Claude error"))

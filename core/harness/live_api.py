@@ -1039,8 +1039,9 @@ class LiveController:
                 yield line("working")
         try:
             user_msg = start.result()
-        except HTTPException:
-            yield line("error", "I couldn't start that in the chat.")
+        except HTTPException as exc:
+            yield line("error", "That model may train on what it's sent. Send the message in the chat and approve it there first."
+                       if exc.status_code == 428 else "I couldn't start that in the chat.")
             return
         task = self.hub.active_tasks.get(sid)
         ack, last_ping = "", time.monotonic()

@@ -1,0 +1,125 @@
+[
+ {
+  "name": "training: open a chat on a model that may train",
+  "eval": "(KBDock.applyPreset('Chat'), KBDock.show('chat'), true)"
+ },
+ {
+  "name": "training: the chat is on that model",
+  "eval": "(async () => { const h = {'Content-Type': 'application/json', 'X-CSRF-Token': KBApp.csrf()}; const r = await fetch('/api/sessions', {method: 'POST', headers: h, body: JSON.stringify({title: 'New chat', workspace_id: 'kb', adapter: 'opencode', model: 'opencode/big-pickle', mode: 'plan'})}).then(r => r.json()); window.__sid = r.session.id; await KBApp.openChat(r.session.id); window.KBMobileNav?.setChatOpen?.(true); return KBApp.currentSessionId() === window.__sid; })()",
+  "expect": true
+ },
+ {
+  "name": "training: send a message",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'hello pickle'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })()"
+ },
+ {
+  "name": "training: the approval dialog opens",
+  "wait": "!document.getElementById('training-modal').classList.contains('hidden')",
+  "timeout": 10
+ },
+ {
+  "screenshot": "ztraining.png"
+ },
+ {
+  "name": "training: it names the model, fits the screen, and starts on the safe button",
+  "eval": "(() => { const m = document.querySelector('#training-modal .modal-card'); const r = m.getBoundingClientRect(); return m.textContent.includes('big-pickle') && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && document.activeElement.id === 'training-cancel-btn'; })()",
+  "expect": true
+ },
+ {
+  "name": "training: nothing was saved or sent",
+  "eval": "fetch('/api/sessions/' + window.__sid).then(r => r.json()).then(d => d.messages.length)",
+  "expect": 0
+ },
+ {
+  "name": "training: declining keeps the message in the composer",
+  "eval": "(document.getElementById('training-cancel-btn').click(), new Promise(r => setTimeout(() => r(document.getElementById('chat-input').value + '|' + document.getElementById('training-modal').classList.contains('hidden')), 500)))",
+  "expect": "hello pickle|true"
+ },
+ {
+  "name": "training: still nothing sent",
+  "eval": "fetch('/api/sessions/' + window.__sid).then(r => r.json()).then(d => d.messages.length)",
+  "expect": 0
+ },
+ {
+  "name": "training: send again",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'hello pickle'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })()"
+ },
+ {
+  "name": "training: the dialog opens again",
+  "wait": "!document.getElementById('training-modal').classList.contains('hidden')",
+  "timeout": 10
+ },
+ {
+  "name": "training: approve",
+  "click": "#training-approve-btn"
+ },
+ {
+  "name": "training: the model answers",
+  "wait": "[...document.querySelectorAll('#chat-messages .msg-md')].pop()?.textContent.includes('STAND-IN DONE')",
+  "timeout": 20
+ },
+ {
+  "name": "usage: the reply shows new and cached tokens",
+  "wait": "document.getElementById('chat-messages').textContent.includes('1.7k tok + 3.5k cached')",
+  "timeout": 5
+ },
+ {
+  "name": "usage: the chat total shows the same",
+  "wait": "document.getElementById('chat-usage').textContent === 'This chat: 1.7k tok + 3.5k cached'",
+  "timeout": 5
+ },
+ {
+  "name": "training: a second message doesn't ask again",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'and again'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })()"
+ },
+ {
+  "name": "usage: the chat total adds up",
+  "wait": "document.getElementById('chat-usage').textContent === 'This chat: 3.4k tok + 7.0k cached'",
+  "timeout": 20
+ },
+ {
+  "name": "training: changing the model and back asks again only for the training one",
+  "eval": "(async () => { const h = {'Content-Type': 'application/json', 'X-CSRF-Token': KBApp.csrf()}; const go = async (m) => { await fetch('/api/sessions/' + window.__sid, {method: 'PATCH', headers: h, body: JSON.stringify({model: m})}); return (await fetch('/api/sessions/' + window.__sid + '/training-approval', {method: 'POST', headers: h, body: JSON.stringify({key: 'opencode|opencode/big-pickle|kb'})})).status; }; return [await go('opencode/hy4-flash-free'), await go('opencode/big-pickle')].join(); })()",
+  "expect": "409,200"
+ },
+ {
+  "name": "usage: a Claude chat counts the same way",
+  "eval": "(async () => { const h = {'Content-Type': 'application/json', 'X-CSRF-Token': KBApp.csrf()}; const r = await fetch('/api/sessions', {method: 'POST', headers: h, body: JSON.stringify({title: 'New chat', workspace_id: 'kb', adapter: 'claude', model: 'claude-opus-5-5-high', mode: 'plan'})}).then(r => r.json()); window.__sid = r.session.id; await KBApp.openChat(r.session.id); window.KBMobileNav?.setChatOpen?.(true); return KBApp.currentSessionId() === window.__sid; })()",
+  "expect": true
+ },
+ {
+  "name": "usage: send to Claude",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'what is in the file?'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })()"
+ },
+ {
+  "name": "usage: cache writes count as new tokens, cached reads apart",
+  "wait": "document.getElementById('chat-usage').textContent === 'This chat: 2.3k tok + 12.0k cached'",
+  "timeout": 20
+ },
+ {
+  "name": "usage: the total survives reopening the chat",
+  "eval": "(async () => { const ss = (await fetch('/api/sessions').then(r => r.json())).sessions; await KBApp.openChat(ss.find(x => x.id !== window.__sid).id); await KBApp.openChat(window.__sid); window.KBMobileNav?.setChatOpen?.(true); return document.getElementById('chat-usage').textContent; })()",
+  "expect": "This chat: 2.3k tok + 12.0k cached"
+ },
+ {
+  "name": "usage: the reopened chat shows its reply",
+  "wait": "[...document.querySelectorAll('#chat-messages .msg-md')].some(e => e.textContent.includes('FINAL ANSWER') && e.getBoundingClientRect().height > 0)",
+  "timeout": 5
+ },
+ {
+  "sleep": 6
+ },
+ {
+  "screenshot": "zusage.png"
+ },
+ {
+  "name": "usage: the total fits the screen",
+  "eval": "(() => { const r = document.getElementById('chat-usage').getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth && r.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth; })()",
+  "expect": true
+ },
+ {
+  "name": "model check: nothing breaks on the combos card",
+  "eval": "fetch('/api/combos/check').then(r => r.json()).then(d => Array.isArray(d.unranked) && Array.isArray(d.missing))",
+  "expect": true
+ }
+]

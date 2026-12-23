@@ -13,6 +13,8 @@ import sqlite3
 import threading
 from pathlib import Path
 
+from .usage import normalize_usage
+
 
 def utcnow() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat()
@@ -97,6 +99,9 @@ class SessionStore:
                 conn.execute("ALTER TABLE sessions ADD COLUMN theme TEXT NOT NULL DEFAULT 'core'")
             if "source" not in cols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'harness'")
+            if "training_ok" not in cols:
+                # What the user approved for a model that may train on prompts (server.training_key).
+                conn.execute("ALTER TABLE sessions ADD COLUMN training_ok TEXT NOT NULL DEFAULT ''")
             if "external_id" not in cols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN external_id TEXT NOT NULL DEFAULT ''")
             if "imported" not in cols:
@@ -183,7 +188,7 @@ class SessionStore:
         return dict(row) if row else None
 
     def update_session(self, sid: str, **fields) -> dict | None:
-        allowed = {"title", "workspace_id", "adapter", "model", "mode", "backend_session_id", "write_scope", "status", "primary_json", "theme"}
+        allowed = {"title", "workspace_id", "adapter", "model", "mode", "backend_session_id", "write_scope", "status", "primary_json", "theme", "training_ok"}
         clean = {k: v for k, v in fields.items() if k in allowed}
         if not clean:
             return self.get_session(sid)
@@ -281,6 +286,8 @@ class SessionStore:
                 meta = json.loads(r["meta_json"] or "{}")
             except json.JSONDecodeError:
                 meta = {}
+            if meta.get("usage"):
+                meta["usage"] = normalize_usage(meta["usage"])  # older replies keep their agent's own format
             out.append({
                 "id": r["id"],
                 "session_id": r["session_id"],

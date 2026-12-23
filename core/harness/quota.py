@@ -30,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .config import DEFAULT_CONFIG_DIR, write_private_json
+from .usage import estimate_usage, normalize_usage
 
 PROBE_TTL_SECONDS = 45.0
 DEFAULT_COOLDOWN_SECONDS = 15 * 60
@@ -105,14 +106,18 @@ FAMILIES: list[tuple[str, str, str, int, str, str]] = [
     ("claude-opus-5", r"^(claude-)?opus-5$", "Claude Opus 5", 87, "flagship", "anthropic"),
     ("kimi-k3.1-pro", r"^kimi-k3\.1-pro$", "Kimi K3.1 Pro", 85, "strong", "other"),  # TB 64.1 AA 43
     ("gpt-6.1-sol", r"^gpt-6\.1-sol$", "GPT-6.1 Sol", 84, "strong", "openai"),  # TB 55.6
+    ("gpt-6-astra", r"^gpt-6-astra$", "GPT-6 Astra", 84, "strong", "openai"),
     ("claude-opus-4.8", r"^(claude-)?opus-4-8$", "Claude Opus 4.8", 84, "flagship", "anthropic"),
     ("gemini-helium", r"^gemini-helium$", "Gemini Helium", 83, "strong", "google"),  # TB 47.0 AA 55 FC 37.0
     ("gemini-4-hydrogen", r"^gemini-4-hydrogen$", "Gemini 4 Hydrogen", 82, "strong", "google"),  # TB 53.5 AA 50
     ("claude-sonnet-5", r"^(claude-)?sonnet-5$", "Claude Sonnet 5", 82, "strong", "anthropic"),
     ("claude-opus-4.7", r"^(claude-)?opus-4-7$", "Claude Opus 4.7", 82, "flagship", "anthropic"),
     ("gpt-6.1-terra", r"^gpt-6\.1-terra$", "GPT-6.1 Terra", 80, "strong", "openai"),  # TB 51.0 AA 47
+    ("gpt-6-sol", r"^gpt-6-sol$", "GPT-6 Sol", 80, "strong", "openai"),
     ("claude-opus-4.6", r"^(claude-)?opus-4-6$", "Claude Opus 4.6", 80, "flagship", "anthropic"),
     ("claude-sonnet-4.6", r"^(claude-)?sonnet-4-6$", "Claude Sonnet 4.6", 77, "strong", "anthropic"),
+    ("gpt-5.6-sol", r"^gpt-5\.6-sol$", "GPT-5.6 Sol", 76, "strong", "openai"),
+    ("gpt-5.3-codex", r"^gpt-5\.3-codex$", "GPT-5.3 Codex", 72, "strong", "openai"),
     ("gemini-2.5-pro", r"^gemini-2\.5-pro$", "Gemini 2.5 Pro", 71, "strong", "google"),
     ("deepseek-v4.1-flash", r"^deepseek-v4\.1-flash(-free)?$", "DeepSeek V4.1 Flash", 70, "fast", "other"),  # TB 45.0 AA 38
     ("claude-haiku-5.5", r"^(claude-)?haiku(-5-5)?$", "Claude Haiku 5.5", 62, "fast", "anthropic"),  # TB 35.9 AA 34
@@ -121,10 +126,13 @@ FAMILIES: list[tuple[str, str, str, int, str, str]] = [
     ("gemini-3.5-flash", r"^gemini-3\.5-flash$", "Gemini 3.5 Flash", 56, "fast", "google"),
     ("gemini-flash-latest", r"^gemini-flash-latest$", "Gemini Flash (latest)", 55, "fast", "google"),
     ("gemini-2.5-flash", r"^gemini-2\.5-flash$", "Gemini 2.5 Flash", 54, "fast", "google"),
+    ("mai-code-2", r"^mai-code-2$", "MAI Code 2", 52, "fast", "other"),
     ("claude-haiku-4.5", r"^(claude-)?haiku-4-5(?:-\d{6,})?$", "Claude Haiku 4.5", 50, "fast", "anthropic"),
     ("gemini-auto", r"^auto$", "Gemini CLI Auto", 50, "fast", "google"),
     ("gpt-6-luna", r"^gpt-6-luna$", "GPT-6 Luna", 48, "fast", "openai"),  # AA 24
     ("hy4-flash", r"^hy4-flash(-free)?$", "Hy4 Flash", 46, "fast", "other"),  # TB 14.1 AA 22
+    ("gpt-5.6-luna", r"^gpt-5\.6-luna$", "GPT-5.6 Luna", 45, "fast", "openai"),
+    ("mai-code-2-flash", r"^mai-code-2-flash$", "MAI Code 2 Flash", 45, "fast", "other"),
     ("gemini-3.1-flash-lite", r"^gemini-3\.1-flash-lite$", "Gemini 3.1 Flash Lite", 45, "fast", "google"),
 ]
 
@@ -231,6 +239,7 @@ def parse_model(adapter_id: str, model_id: str, label: str = "") -> dict:
                 "base_score": score,
                 "tier": tier,
                 "vendor": vendor,
+                "known": True,
             }
     # Unknown model: derive a readable family label from the adapter's label
     flabel = re.sub(r"\s*\((low|medium|high|xhigh|max|default)\)\s*$", "", label or mid, flags=re.I).strip()
@@ -244,6 +253,7 @@ def parse_model(adapter_id: str, model_id: str, label: str = "") -> dict:
         "base_score": 50,
         "tier": "fast",
         "vendor": vendor,
+        "known": False,
     }
 
 
@@ -621,33 +631,16 @@ class QuotaManager:
         estimate (~4 chars/token) and marks the row `estimated: True` so usage
         and cost rollups never drop finished turns to 0 tokens.
         """
-        u = usage if isinstance(usage, dict) else {}
-        def num(*keys):
-            for k in keys:
-                try:
-                    v = u.get(k)
-                    if v is not None:
-                        return int(float(v))
-                except (TypeError, ValueError):
-                    pass
-            return 0
-        inp = num("input_tokens", "input", "prompt_tokens", "inputTokens")
-        outp = num("output_tokens", "output", "completion_tokens", "outputTokens")
-        cached = num("cache_read_input_tokens", "cached_tokens", "cacheRead")
-        tot = num("total_tokens", "total", "totalTokens") or (inp + outp + cached)
-        estimated = False
-        if inp == 0 and outp == 0 and tot == 0 and (prompt_chars > 0 or reply_chars > 0):
-            inp = max(1, int(prompt_chars // 4)) if prompt_chars > 0 else 0
-            outp = max(1, int(reply_chars // 4)) if reply_chars > 0 else 0
-            tot = inp + outp
-            estimated = True
+        u = normalize_usage(usage) or estimate_usage(prompt_chars, reply_chars)
+        inp, outp, cached, tot = (int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cached_tokens", "total_tokens"))
+        estimated = bool(u.get("estimated"))
         day = dt.datetime.now().strftime("%Y-%m-%d")
         key = self._cooldown_key(adapter_id, model_id)
         with self._lock:
             data = self._load_usage()
             row = data.setdefault(day, {}).setdefault(key, {"turns": 0, "requests": 0, "input": 0, "output": 0, "tokens": 0})
             row["turns"] += 1
-            row["requests"] += max(1, num("requests"))
+            row["requests"] += max(1, int(u.get("requests") or 0))
             row["input"] += inp
             row["output"] += outp
             if cached:
@@ -769,6 +762,23 @@ class QuotaManager:
         if learned:
             return learned["tier"], f"detected {learned.get('seen', '')[:10]} from a {learned.get('evidence', 'quota')} error"
         return "unknown", "not detected yet"
+
+    def may_train(self, registry, adapter_id: str, model_id: str, override: str | None = None) -> bool:
+        """Whether the provider may train on what this model is sent: a free model whose terms say so,
+        or a free-tier Google key. Blocking (may probe the adapter); run it in a thread."""
+        adapter = registry.get(adapter_id)
+        if adapter is None:
+            return False
+        check = getattr(adapter, "may_train", None)  # a custom adapter may not have it
+        if check and check(model_id):
+            return True
+        if adapter_id not in self.KEY_ENV or self.key_tier(adapter_id)[0] != "free":
+            return False
+        with self._lock:
+            entry = self._cache.get(adapter_id)
+        models = (entry[1] if entry else self._probe(registry, adapter_id, override)).get("model_quota") or {}
+        rows = [models[model_id]] if model_id in models else list(models.values())
+        return any((m or {}).get("status") == "free-tier" for m in rows)
 
     def learn_key_tier(self, adapter_id: str, error_text: str) -> str | None:
         """Record a key's tier when an error proves it. Returns the tier learned, if any."""
@@ -1380,7 +1390,7 @@ def build_catalog(
                 "remaining", "five_hour", "weekly", "reset_time", "reset_eta", "reset_when", "limiting",
                 "note", "quota_source", "section", "billing", "stats",
             )
-        } | {"usage_text": describe_option(o)})
+        } | {"usage_text": describe_option(o), "asks_first": o["adapter_veto"]})
 
     out = []
     for f in fams.values():

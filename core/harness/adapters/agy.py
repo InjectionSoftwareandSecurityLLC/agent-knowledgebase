@@ -15,6 +15,7 @@ from typing import AsyncIterator
 
 from ..quota import classify_remaining, format_reset_eta, format_reset_when
 
+from ..usage import UsageMeter
 from .base import (
     MAX_STEP_OUTPUT,
     STREAM_LIMIT,
@@ -135,7 +136,8 @@ def _extract_stream_text(obj: dict) -> list[StreamEvent]:
         dur = nested_step.get("duration_seconds")
         usage = nested_step.get("usage")
         if isinstance(usage, dict) and usage:
-            events.append(StreamEvent(type="usage", data=usage))
+            # One step's own tokens, not the turn's: stream() adds the steps up.
+            events.append(StreamEvent(type="usage", data=dict(usage, step_index=step_idx)))
 
         if stype == "tool":
             tinfo = nested_step.get("tool_info") if isinstance(nested_step.get("tool_info"), dict) else {}
@@ -449,6 +451,7 @@ class AgyAdapter(BaseAdapter):
         cmd.append(f"-p={build_effective_prompt(req)}")
 
         emitted_any_text = False
+        meter = UsageMeter()
         with PushGuardEnv(allow_push=req.allow_push, req=req) as env:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -484,6 +487,10 @@ class AgyAdapter(BaseAdapter):
                                 if ev_kind == "result" and emitted_any_text:
                                     continue
                                 emitted_any_text = True
+                            elif ev.type == "usage":
+                                ev.data = meter.add(ev.data.get("step_index"), ev.data)
+                                if not ev.data:
+                                    continue
                             yield ev
                 rc = await proc.wait()
                 stderr_txt = await stderr_task
