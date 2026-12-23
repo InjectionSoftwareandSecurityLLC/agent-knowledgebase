@@ -135,8 +135,12 @@ class CrossPlatformAndAbstractionTests(unittest.TestCase):
         except ImportError:
             self.skipTest("fastapi/httpx not installed in this environment")
         from core.harness.server import create_app
-        with tempfile.TemporaryDirectory() as td:
-            app = create_app(config_dir=Path(td), kb_root=REPO_ROOT)
+        # Setup writes to core/ (state, tasks, identity), so it gets a throwaway KB, never the real one.
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as kb:
+            state = Path(kb, "core", "state.md")
+            state.parent.mkdir()
+            state.write_text("| Key | Value |\n|---|---|\n| app_workspace | `~/my-apps` |\n", encoding="utf-8")
+            app = create_app(config_dir=Path(td), kb_root=Path(kb))
             schema = app.openapi()
             self.assertGreater(len(schema.get("paths", {})), 50)
             with TestClient(
@@ -150,6 +154,11 @@ class CrossPlatformAndAbstractionTests(unittest.TestCase):
                     json={"password": "test-password-12345", "enable_totp": False},
                 )
                 self.assertEqual(r.status_code, 200, r.text)
+                self.assertIn("| app_workspace | `~/my-apps` |", state.read_text(encoding="utf-8"), "blank keeps the choice")
+                r = client.post("/api/settings/persona", json={"name": "Ada", "aliases": ["Hey Ada"]},
+                                headers={"X-CSRF-Token": r.json()["csrf_token"]})
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertIn("| agent_name | Ada (aliases: Hey Ada) |", state.read_text(encoding="utf-8"))
                 self.assertEqual(client.get("/api/plugins").status_code, 200)
                 self.assertEqual(client.get("/api/identity").status_code, 200)
                 for route in app.routes:

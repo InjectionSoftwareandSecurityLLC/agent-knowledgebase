@@ -370,9 +370,16 @@ def save_identity(kb_root: Path, name: str, alias: str = "", title: str = "") ->
 
 
 def save_app_workspace(kb_root: Path, workspace_path: str) -> str:
-    """Update `app_workspace` in core/state.md so agents never block asking for it."""
-    val = (workspace_path or "").strip() or str(kb_root)
+    """Update `app_workspace` in core/state.md so agents never block asking for it.
+
+    Blank keeps the maintainer's existing choice, and means the KB root only when there is none."""
+    val = (workspace_path or "").strip()
     state_path = kb_root / "core" / "state.md"
+    if not val and state_path.is_file():
+        m = re.search(r"^\|\s*app_workspace\s*\|\s*`?([^|`\n]*?)`?\s*\|", state_path.read_text(encoding="utf-8", errors="ignore"), re.M)
+        if m and m.group(1) and not m.group(1).startswith("not set"):
+            return m.group(1)
+    val = val or str(kb_root)
     if not state_path.is_file():
         return val
     raw = state_path.read_text(encoding="utf-8", errors="ignore")

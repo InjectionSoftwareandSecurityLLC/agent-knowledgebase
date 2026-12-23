@@ -1798,8 +1798,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
                 alias=body.maintainer_alias.strip()[:60],
                 title=body.maintainer_title.strip()[:80],
             )
-        ws_val = body.app_workspace.strip()
-        save_app_workspace(target_kb, ws_val or str(target_kb))
+        save_app_workspace(target_kb, body.app_workspace)
         complete_initial_setup_task(target_kb)
 
         token, csrf = issue_session_token(cfg.data["auth"])
@@ -2091,18 +2090,6 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         }
         cfg.save()
         cfg.sync_agent_name_to_state_md()
-
-        target_kb = Path(cfg.data.get("kb_root") or KB_ROOT)
-        if body.maintainer_name.strip():
-            save_identity(
-                target_kb,
-                name=body.maintainer_name.strip()[:80],
-                alias=body.maintainer_alias.strip()[:60],
-                title=body.maintainer_title.strip()[:80],
-            )
-        ws_val = body.app_workspace.strip()
-        save_app_workspace(target_kb, ws_val or str(target_kb))
-        complete_initial_setup_task(target_kb)
         return {"ok": True, "persona": cfg.data["persona"]}
 
     @app.get("/api/themes")
