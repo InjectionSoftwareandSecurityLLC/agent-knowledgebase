@@ -3108,7 +3108,7 @@
             body: JSON.stringify({ prompt: text, queue: true, force: false, voice: false }),
           });
           if (res && Array.isArray(res.queue)) renderQueueTray(res.queue);
-          showToast("Message queued — will run automatically when this turn finishes.", "ok", 2500);
+          else showToast("Message queued. It runs when this turn finishes.", "ok", 2500);  // the tray shows it otherwise
         } catch (ex) {
           ta.value = text;
           autoResizeComposer();
@@ -3129,14 +3129,14 @@
       return;
     }
     tray.classList.remove("hidden");
-    tray.innerHTML = `<div class="small muted" style="font-weight:600">Queued (${list.length}) — runs automatically after current turn:</div>` +
-      list.map((it, idx) => `
-        <div style="display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:12px">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${idx + 1}. ${escapeHtml((it.prompt || "").slice(0, 140))}</span>
-          <button type="button" class="btn ghost xs q-force-btn" data-qid="${escapeHtml(it.id)}" title="Interrupt current turn and send now">⚡ Send Now</button>
-          <button type="button" class="btn ghost xs q-del-btn" data-qid="${escapeHtml(it.id)}" title="Remove from queue">×</button>
+    tray.innerHTML = `<div class="queue-head"><strong>Queued (${list.length})</strong><span class="queue-hint"> · sent when this turn ends</span></div>` +
+      `<div class="queue-list">` + list.map((it, idx) => `
+        <div class="queue-item">
+          <span class="queue-text" title="${escapeHtml((it.prompt || "").slice(0, 600))}">${idx + 1}. ${escapeHtml((it.prompt || "").slice(0, 280))}</span>
+          <button type="button" class="btn ghost xs q-force-btn" data-qid="${escapeHtml(it.id)}" title="Interrupt current turn and send now" aria-label="Send queued message ${idx + 1} now">⚡<span class="q-force-label"> Send now</span></button>
+          <button type="button" class="btn ghost xs q-del-btn" data-qid="${escapeHtml(it.id)}" title="Remove from queue" aria-label="Remove queued message ${idx + 1}">×</button>
         </div>
-      `).join("");
+      `).join("") + `</div>`;
     tray.querySelectorAll(".q-del-btn").forEach((b) => {
       b.onclick = async () => {
         if (!state.currentSessionId) return;

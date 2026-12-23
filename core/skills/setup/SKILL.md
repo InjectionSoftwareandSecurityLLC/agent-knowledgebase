@@ -21,10 +21,10 @@ external: []
 
 ## Steps
 
-**All supported harnesses (Claude Code, Antigravity, Gemini CLI, Pi) on Windows, Linux, and macOS:**
+**All supported harnesses (Claude Code, Antigravity, Gemini CLI, Pi, OpenCode) on Windows, Linux, and macOS:**
 1. Confirm the knowledgebase path. It must contain `AGENTS.md` and `core/SKILL.md`. If it doesn't exist yet, ask the maintainer where to clone or copy it from.
 2. Run the unified cross-platform installer (`python3 <path>/core/skills/setup/install.py --check`, or `py` on Windows; `setup.sh` remains as a POSIX wrapper) and read the report.
-3. Run `python3 <path>/core/skills/setup/install.py --venv` (adding `--target claude|antigravity|gemini|pi|all`, `--with-pdf`, or `--with-voice` as needed) to install or repair. For each selected harness it:
+3. Run `python3 <path>/core/skills/setup/install.py --venv` (adding `--target claude|antigravity|gemini|pi|opencode|all`, `--with-pdf`, or `--with-voice` as needed) to install or repair. For each selected harness it:
    - links `<skills-dir>/knowledgebase` → `core/`, and `<skills-dir>/<domain>` → each `skills/<domain>/` router (skipping `_drafts`)
    - removes stale links pointing into this repo that no longer match a router
    - writes the marked pointer block (`<!-- agent_knowledgebase:start ... -->`) into the harness's global instructions file:
@@ -32,6 +32,7 @@ external: []
      - **Antigravity (App, CLI, IDE):** `~/.gemini/GEMINI.md` and `~/.gemini/config/skills/` (also checks `~/.gemini/config/GEMINI.md` doesn't hold a duplicate block)
      - **Gemini CLI:** `~/.gemini/GEMINI.md` and `~/.gemini/skills/`
      - **Pi (`@earendil-works/pi-coding-agent`):** `~/.pi/agent/AGENTS.md` and `~/.pi/agent/skills/` (also enforces mode `700` on `~/.pi` and `~/.pi/agent`; `pi` stops recursing once a folder has `SKILL.md`, so nested skills aren't loaded at startup)
+     - **OpenCode:** no pointer block, because a global `AGENTS.md` there would hide `~/.claude/CLAUDE.md`, which OpenCode reads. It uses `~/.claude/skills/` when `~/.claude` exists (else `~/.config/opencode/skills/`), and gets `~/.config/opencode/plugins/agent_knowledgebase.js`, which lists only the routers, asks before risky git commands and loads `AGENTS.md` if nothing else points to it
    - creates `core/state.md` and `core/tasks.md` if they're missing; a new `state.md` has `app_workspace | not set: ask`, so ask the maintainer where new projects should live and record it ([new_project](../new_project/SKILL.md) refuses to create one until it's set)
    - with `--venv`, creates `.venv/` and installs `core/site/requirements.txt` and `core/harness/requirements.txt`
 4. Fix any remaining **PROBLEM** lines. A typical one is a name collision with an unrelated existing skill: ask the maintainer which one to rename.
@@ -51,11 +52,12 @@ external: []
 
 **Uninstall (clean removal):**
 - Run `python3 <path>/core/skills/setup/install.py --uninstall --dry-run` to preview, then `--uninstall` (or `--uninstall --keep-repo` to keep the repo folder; add `--yes` for non-interactive use).
-- Removes only the managed KB pointer blocks, KB skill symlinks, KB hooks in `~/.gemini/settings.json`, OS background service (`com.kb.harness.plist` / `kb-harness.service`), `~/.config/kb-harness/`, and (unless `--keep-repo`) the KB repository itself — leaving other harnesses' own configs, skills, and notes intact.
+- Removes only the managed KB pointer blocks, KB skill symlinks, KB hooks in `~/.gemini/settings.json`, the OpenCode plugin file, OS background service (`com.kb.harness.plist` / `kb-harness.service`), `~/.config/kb-harness/`, and (unless `--keep-repo`) the KB repository itself — leaving other harnesses' own configs, skills, and notes intact.
 
 ## Decisions
 - If skills don't appear in Claude Code → check that the links resolve (`ls -L ~/.claude/skills/<name>/SKILL.md`), then start a new session.
 - If a symlinked skill in `~/.gemini/config/skills/` or `~/.pi/agent/skills/` doesn't appear → check `ls -L <skills-dir>/<name>/SKILL.md`, verify `SKILL.md` has both `name:` and `description:`, and reload or start a new session.
 - If `pi` reports `stored key did not resolve` → run `pi auth check --provider <provider>` and choose **Always Allow** if macOS Keychain prompts.
+- If OpenCode ignores the knowledgebase's rules → run `install.py --check --target opencode`, then `opencode debug agent build` in the project: nested skills should show as denied. OpenCode takes its folder from `$PWD`, so a script that starts it must set `PWD` as well as the working directory.
 - If the repository moved → rerun `setup.sh` and re-point the symlinks and pointer blocks in any other configured harnesses.
 - If unsure → grill the maintainer.

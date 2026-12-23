@@ -73,8 +73,46 @@ def pointer_block(kb_root: Path) -> str:
     ])
 
 
+OPENCODE_PLUGIN_MARK = "// agent_knowledgebase: managed by core/skills/setup/install.py"
+
+
+def opencode_plugin_text(kb_root: Path) -> str:
+    """The file OpenCode loads in a terminal. Harness chats load the plugin themselves, so it stands aside there."""
+    url = (kb_root / "core" / "harness" / "adapters" / "opencode_claims_plugin.js").as_uri()
+    return (
+        f"{OPENCODE_PLUGIN_MARK}\n"
+        "export const KbRules = async (ctx) =>\n"
+        f"  process.env.KB_CLAIMS_SCRIPT ? {{}} : (await import({json.dumps(url)})).KbParallelClaims(ctx);\n"
+    )
+
+
+def sync_opencode_plugin(path: Path, kb_root: Path, check_only: bool) -> list[str]:
+    if not (kb_root / "core" / "harness" / "adapters" / "opencode_claims_plugin.js").is_file():
+        return []  # an export without the harness
+    want = opencode_plugin_text(kb_root)
+    have = path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else None
+    if have == want:
+        return []
+    if have is not None and not have.startswith(OPENCODE_PLUGIN_MARK):
+        return [f"PROBLEM: {path} exists and isn't ours (refusing to overwrite)"]
+    if check_only:
+        return [f"PROBLEM: OpenCode plugin {'out of date' if have else 'missing'}: {path}"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(want, encoding="utf-8")
+    return []
+
+
+def _remove_opencode_plugin(path: Path, dry_run: bool) -> str | None:
+    if not path.is_file() or not path.read_text(encoding="utf-8", errors="ignore").startswith(OPENCODE_PLUGIN_MARK):
+        return None
+    if not dry_run:
+        path.unlink()
+    return f"remove OpenCode plugin {path}"
+
+
 def harness_targets() -> dict[str, dict[str, Path]]:
     home = Path.home()
+    opencode = home / ".config" / "opencode"
     return {
         "claude": {
             "detect": home / ".claude",
@@ -95,6 +133,14 @@ def harness_targets() -> dict[str, dict[str, Path]]:
             "detect": home / ".pi",
             "instructions": home / ".pi" / "agent" / "AGENTS.md",
             "skills_dir": home / ".pi" / "agent" / "skills",
+        },
+        # OpenCode also reads ~/.claude/CLAUDE.md and ~/.claude/skills, so it shares Claude's links when
+        # that folder exists. It gets no pointer file (a global AGENTS.md would hide CLAUDE.md): the
+        # plugin loads the KB's rules when nothing else points to them.
+        "opencode": {
+            "detect": opencode,
+            "skills_dir": (home / ".claude" if (home / ".claude").exists() else opencode) / "skills",
+            "plugin": opencode / "plugins" / "agent_knowledgebase.js",
         },
     }
 
@@ -467,13 +513,16 @@ def uninstall_kb(kb_root: Path, keep_repo: bool = False, dry_run: bool = False, 
     plan: list[str] = []
     seen_instr: set[Path] = set()
     for info in targets.values():
-        instr = info["instructions"]
-        if instr not in seen_instr:
+        instr = info.get("instructions")
+        if instr and instr not in seen_instr:
             seen_instr.add(instr)
             act = _strip_pointer_block(instr, dry_run=True)
             if act:
                 plan.append(act)
-        plan.extend(_unlink_kb_skills(info["skills_dir"], kb_real, dry_run=True))
+        plan.extend(a for a in _unlink_kb_skills(info["skills_dir"], kb_real, dry_run=True) if a not in plan)
+        act = _remove_opencode_plugin(info["plugin"], dry_run=True) if "plugin" in info else None
+        if act:
+            plan.append(act)
 
     g_act = _clean_gemini_hooks(Path.home() / ".gemini" / "settings.json", dry_run=True)
     if g_act:
@@ -512,11 +561,13 @@ def uninstall_kb(kb_root: Path, keep_repo: bool = False, dry_run: bool = False, 
     # Execute uninstall
     seen_instr.clear()
     for info in targets.values():
-        instr = info["instructions"]
-        if instr not in seen_instr:
+        instr = info.get("instructions")
+        if instr and instr not in seen_instr:
             seen_instr.add(instr)
             _strip_pointer_block(instr, dry_run=False)
         _unlink_kb_skills(info["skills_dir"], kb_real, dry_run=False)
+        if "plugin" in info:
+            _remove_opencode_plugin(info["plugin"], dry_run=False)
     _clean_gemini_hooks(Path.home() / ".gemini" / "settings.json", dry_run=False)
     _remove_os_service(dry_run=False)
     for d in cfg_dirs:
@@ -553,7 +604,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-y", "--yes", action="store_true", help="With --uninstall, skip interactive confirmation.")
     ap.add_argument("--with-pdf", action="store_true", help="Also install optional cross-platform PDF/image dependencies.")
     ap.add_argument("--with-voice", action="store_true", help="Also install optional Voice/LiveKit dependencies.")
-    ap.add_argument("--target", action="append", default=[], choices=["all", "claude", "antigravity", "gemini", "pi"],
+    ap.add_argument("--target", action="append", default=[], choices=["all", "claude", "antigravity", "gemini", "pi", "opencode"],
                     help="Target agent CLI(s) to wire (default: auto-detect installed).")
     ap.add_argument("--kb-root", default=str(ROOT), help="Path to the knowledgebase root.")
     args = ap.parse_args(argv)
@@ -591,10 +642,12 @@ def main(argv: list[str] | None = None) -> int:
     seen_instructions: set[Path] = set()
     for name in selected:
         info = targets[name]
-        instr = info["instructions"]
-        if instr not in seen_instructions:
+        instr = info.get("instructions")
+        if instr and instr not in seen_instructions:
             seen_instructions.add(instr)
             problems.extend(sync_pointer_file(instr, block, check_only=args.check))
+        if "plugin" in info:
+            problems.extend(sync_opencode_plugin(info["plugin"], kb_root, check_only=args.check))
         problems.extend(sync_skills_dir(info["skills_dir"], routers, kb_root, check_only=args.check))
         if name == "pi" and not args.check and sys.platform != "win32":
             for p in (Path.home() / ".pi", Path.home() / ".pi" / "agent"):

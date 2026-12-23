@@ -37,15 +37,17 @@ from pathlib import Path
 DEFAULT_MODEL = os.environ.get("ASK_OPENCODE_MODEL", "opencode/deepseek-v4.1-flash-free")
 
 
-def child_env() -> dict[str, str]:
+def child_env(workdir: str | None = None) -> dict[str, str]:
     """Run OpenCode with no inherited CLAUDE.md / AGENTS.md: the brief is the whole context.
 
     Without these, OpenCode loads ~/.claude/CLAUDE.md and the repo AGENTS.md, follows the
     session-start rule and reads private files (core/state.md, core/tasks.md).
     """
     env = dict(os.environ)
+    env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"  # also drops the skill list (~40k tokens per request)
     env["OPENCODE_DISABLE_CLAUDE_CODE_PROMPT"] = "1"
     env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "1"
+    env["PWD"] = os.path.abspath(workdir or os.getcwd())  # OpenCode trusts PWD over its real cwd
     return env
 DEFAULT_TIMEOUT = 900
 BRIEF_PREFIX = (
@@ -261,7 +263,7 @@ def build_command(args: argparse.Namespace, prompt: str) -> list[str]:
         raise FileNotFoundError(
             "opencode binary not found (tried PATH and /opt/homebrew/bin/opencode)"
         )
-    cmd = [opencode, "run", "--format", "json", "-m", args.model]
+    cmd = [opencode, "run", "--pure", "--format", "json", "-m", args.model]
     if args.mode == "plan":
         cmd += ["--agent", "plan"]
     else:
@@ -298,7 +300,7 @@ def run_opencode(args: argparse.Namespace, prompt: str) -> int:
                 stdout=log_f,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
-                env=child_env(),
+                env=child_env(args.dir),
                 text=True,
             )
         except OSError as exc:
@@ -318,7 +320,7 @@ def run_opencode(args: argparse.Namespace, prompt: str) -> int:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             start_new_session=True,
-            env=child_env(),
+            env=child_env(args.dir),
             text=True,
             bufsize=1,
         )

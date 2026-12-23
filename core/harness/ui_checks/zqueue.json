@@ -1,0 +1,71 @@
+[
+ {
+  "name": "queue: open Chat and start a long turn",
+  "eval": "(KBDock.applyPreset('Chat'), KBDock.show('chat'), window.KBMobileNav?.setChatOpen?.(true), (() => { const t = document.getElementById('chat-input'); t.value = 'SLOW-OPS queue layout'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })())"
+ },
+ {
+  "name": "queue: the + Queue button appears while the turn runs",
+  "wait": "!document.getElementById('queue-btn').classList.contains('hidden')",
+  "timeout": 15
+ },
+ {
+  "name": "queue: queue a long sentence",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'After this finishes, please go through every page of the project and tidy the wording, then run the checks again and tell me what changed and why it changed'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('queue-btn').click(); return true; })()"
+ },
+ {
+  "name": "queue: the first message is listed",
+  "wait": "document.querySelectorAll('#composer-queue-tray .queue-item').length === 1",
+  "timeout": 10
+ },
+ {
+  "name": "queue: queue one long unbroken word",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'https://example.com/' + 'a_very_long_path_segment/'.repeat(9); t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('queue-btn').click(); return true; })()"
+ },
+ {
+  "name": "queue: the second message is listed",
+  "wait": "document.querySelectorAll('#composer-queue-tray .queue-item').length === 2",
+  "timeout": 10
+ },
+ {
+  "name": "queue: the chat page has finished sliding in",
+  "wait": "document.querySelector('.composer-card').getBoundingClientRect().left < innerWidth / 2",
+  "timeout": 5
+ },
+ {
+  "name": "queue: type the next message (the toolbar is at its fullest)",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'One more thing'; t.dispatchEvent(new Event('input', {bubbles: true})); return true; })()"
+ },
+ {
+  "screenshot": "zqueue.png"
+ },
+ {
+  "name": "queue: toolbar controls are whole and none is covered",
+  "eval": "(() => { const pills = document.querySelector('.composer-pills').getBoundingClientRect(); const right = document.querySelector('.composer-right').getBoundingClientRect(); const seen = [...document.querySelectorAll('.composer-pills > button')].filter(b => b.offsetWidth); return seen.every(b => b.getBoundingClientRect().right <= pills.right + 1) && pills.right <= right.left + 1 && right.right <= innerWidth && !document.querySelector('.toast'); })()",
+  "expect": true
+ },
+ {
+  "name": "queue: nothing runs past the composer or the screen",
+  "eval": "(() => { const card = document.querySelector('.composer-card').getBoundingClientRect(); const tray = document.getElementById('composer-queue-tray'); return card.right <= innerWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1 && tray.scrollWidth <= tray.clientWidth + 1 && [...tray.querySelectorAll('.queue-head, .queue-item, .queue-text, .btn')].every(e => { const r = e.getBoundingClientRect(); return r.left >= card.left - 1 && r.right <= card.right + 1; }); })()",
+  "expect": true
+ },
+ {
+  "name": "queue: text and buttons don't overlap, and the text keeps most of the row",
+  "eval": "[...document.querySelectorAll('#composer-queue-tray .queue-item')].every(i => { const t = i.querySelector('.queue-text').getBoundingClientRect(); const b = i.querySelector('.q-force-btn').getBoundingClientRect(); return t.right <= b.left + 1 && t.width > i.getBoundingClientRect().width * 0.55; })",
+  "expect": true
+ },
+ {
+  "name": "queue: phone buttons are big enough to tap",
+  "only": "phone",
+  "eval": "[...document.querySelectorAll('#composer-queue-tray .btn')].every(b => { const r = b.getBoundingClientRect(); return r.width >= 40 && r.height >= 40; })",
+  "expect": true
+ },
+ {
+  "name": "queue: removing messages empties and hides the tray",
+  "eval": "(async () => { for (let n = 0; n < 2; n++) { document.querySelector('#composer-queue-tray .q-del-btn').click(); await new Promise(r => setTimeout(r, 700)); } return document.getElementById('composer-queue-tray').classList.contains('hidden'); })()",
+  "expect": true
+ },
+ {
+  "name": "queue: stop the turn",
+  "eval": "(document.getElementById('stop-btn').click(), true)"
+ }
+]

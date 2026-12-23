@@ -583,6 +583,22 @@
   .composer-input-wrap textarea:focus { outline: none; box-shadow: none; border: 0; }
   .composer-input-wrap textarea::placeholder { color: rgba(148, 163, 196, 0.72); }
 
+  /* Queued messages, above the input. minmax(0, 1fr) and min-width: 0 let long text shrink and
+     clip; without them one nowrap line sets the column's width and runs past the screen. */
+  .queue-tray {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px;
+    min-width: 0; padding: 8px 12px 6px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .queue-head { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .queue-list {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px;
+    max-height: min(168px, 24dvh); overflow-y: auto; overscroll-behavior: contain;
+  }
+  .queue-item { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; line-height: 1.35; }
+  .queue-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .queue-item .btn { flex: none; }
+
   .composer-toolbar {
     display: flex;
     align-items: center;
@@ -872,6 +888,13 @@
     .composer-dock { padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }
     .composer-card { border-radius: 18px; }
     .composer-input-wrap { padding: 12px 14px 8px; }
+    .queue-tray { padding: 8px 8px 6px 14px; }
+    .queue-text { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+    #composer-queue-tray .btn { min-width: 40px; min-height: 40px; height: 40px; padding: 4px 8px; }
+    /* While a turn runs, the toolbar also holds Queue and Stop: make room so nothing is clipped. */
+    #queue-btn { padding: 8px 9px; }
+    #queue-btn:disabled { display: none; }
+    .q-force-label { display: none; }
     .composer-input-wrap textarea { font-size: 16px; min-height: 46px; max-height: 32dvh; line-height: 1.5; }
     .composer-toolbar { padding: 6px 10px 9px 12px; gap: 6px; }
     .ctx-pill { height: 34px; padding: 0 11px; font-size: 12px; }

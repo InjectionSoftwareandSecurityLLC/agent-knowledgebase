@@ -460,4 +460,6 @@
 @container composer (max-width: 470px) {
   .composer-pills .composer-secondary { display: none; }
   .composer-actions-btn { display: inline-flex; }
+  .composer-toolbar:has(#queue-btn:not(.hidden):not(:disabled)) .composer-model-pill { min-width: 34px; }
+  .composer-toolbar:has(#queue-btn:not(.hidden):not(:disabled)) :is(#composer-model-label, .composer-model-pill .chev) { display: none; }
 }

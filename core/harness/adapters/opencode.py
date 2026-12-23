@@ -56,6 +56,14 @@ FALLBACK_MODELS = [
     "opencode/big-pickle",
 ]
 
+# Keep the maintainer's instructions and skills away from a run: no CLAUDE.md, no project
+# AGENTS.md, and no skill list (names and descriptions alone are ~40k tokens, and some are private).
+NO_RULES_ENV = {
+    "OPENCODE_DISABLE_CLAUDE_CODE": "1",
+    "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
+    "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+}
+
 _MODEL_CACHE: dict[str, object] = {"ts": 0.0, "models": []}
 _MODEL_CACHE_TTL = 300.0
 
@@ -322,11 +330,11 @@ class OpenCodeAdapter(BaseAdapter):
         binary = _find_binary(binary_override)
         if not binary:
             return False, "OpenCode (`opencode`) is not installed or not found."
-        env = dict(os.environ, OPENCODE_DISABLE_CLAUDE_CODE_PROMPT="1", OPENCODE_DISABLE_PROJECT_CONFIG="1")
         try:
             with tempfile.TemporaryDirectory(prefix="kb-ping-") as d:
+                env = dict(os.environ, **NO_RULES_ENV, PWD=d)
                 r = subprocess.run(
-                    [binary, "run", "--format", "json", "--agent", "plan", "-m", safe_cli_token(model, "model"), "Reply with just: ok"],
+                    [binary, "run", "--pure", "--format", "json", "--agent", "plan", "-m", safe_cli_token(model, "model"), "Reply with just: ok"],
                     cwd=d, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
                 )
         except subprocess.TimeoutExpired:
@@ -386,7 +394,7 @@ class OpenCodeAdapter(BaseAdapter):
         if model_used.startswith("opencode/") and model_used not in ZERO_RETENTION_FREE:
             # Training-eligible free model: don't load CLAUDE.md/AGENTS.md, whose session-start
             # rule makes the agent read private KB files (state.md, tasks.md).
-            extra_env = {"OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1", "OPENCODE_DISABLE_PROJECT_CONFIG": "1"}
+            extra_env = dict(NO_RULES_ENV)
             yield StreamEvent(type="status", text=f"{model_used} may train on prompts — KB instructions not loaded.")
         if (req.parallel_dir and req.mode != "plan") or req.kb_root:
             # Per-run plugin enforces parallel-chat file claims and KB tool guard before tools run.
@@ -397,6 +405,8 @@ class OpenCodeAdapter(BaseAdapter):
                     cfg = {}
             except ValueError:
                 cfg = {}
+            if "OPENCODE_DISABLE_CLAUDE_CODE" in extra_env:
+                cfg["permission"] = {"skill": {"*": "deny"}}  # also hides skills linked outside ~/.claude
             cfg["plugin"] = list(cfg.get("plugin") or []) + [Path(CLAIMS_PLUGIN).as_uri()]
             extra_env.update({
                 "OPENCODE_CONFIG_CONTENT": json.dumps(cfg),

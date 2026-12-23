@@ -4,34 +4,62 @@
   "auto_skip_substrings": ["colab-deepseek", "orchestrator"],
   "default_combos": {
     "knowledge": [
-      {"adapter": "claude", "model": "claude-sonnet-4-6"},
-      {"adapter": "agy", "model": "gemini-2.5-pro"},
-      {"adapter": "gemini", "model": "gemini-2.5-pro"},
-      {"adapter": "pi", "model": "google/gemini-2.5-pro"}
+      {"adapter": "claude", "model": "claude-opus-5-6-high"},
+      {"adapter": "claude", "model": "claude-sonnet-5-6-high"},
+      {"adapter": "agy", "model": "gemini-4-neon-high"},
+      {"adapter": "pi", "model": "github-copilot/gpt-6.3-astra"},
+      {"adapter": "pi", "model": "github-copilot/claude-opus-5.6"},
+      {"adapter": "agy", "model": "claude-opus-5-5-high"},
+      {"adapter": "pi", "model": "github-copilot/claude-sonnet-5.6"},
+      {"adapter": "agy", "model": "gemini-4-carbon-high"},
+      {"adapter": "agy", "model": "claude-sonnet-5-5-high"},
+      {"adapter": "claude", "model": "claude-opus-5-5-high"},
+      {"adapter": "gemini", "model": "gemini-2.5-pro"}
     ],
     "code": [
-      {"adapter": "claude", "model": "claude-sonnet-4-6"},
-      {"adapter": "opencode", "model": "opencode/big-pickle"},
-      {"adapter": "agy", "model": "gemini-2.5-pro"},
-      {"adapter": "pi", "model": "google/gemini-2.5-flash"}
-    ],
-    "cheap": [
-      {"adapter": "claude", "model": "claude-haiku-4-5"},
-      {"adapter": "gemini", "model": "gemini-2.5-flash"},
-      {"adapter": "opencode", "model": "opencode/big-pickle"},
-      {"adapter": "pi", "model": "google/gemini-2.5-flash"}
+      {"adapter": "claude", "model": "claude-opus-5-6-medium"},
+      {"adapter": "claude", "model": "claude-sonnet-5-6-high"},
+      {"adapter": "pi", "model": "github-copilot/gpt-6.3-astra"},
+      {"adapter": "agy", "model": "gemini-4-neon-high"},
+      {"adapter": "pi", "model": "github-copilot/claude-opus-5.6"},
+      {"adapter": "pi", "model": "github-copilot/claude-sonnet-5.6"},
+      {"adapter": "pi", "model": "github-copilot/gpt-6.2-astra"},
+      {"adapter": "agy", "model": "claude-sonnet-5-5-medium"},
+      {"adapter": "agy", "model": "claude-opus-5-5-medium"},
+      {"adapter": "agy", "model": "gemini-4-carbon-medium"},
+      {"adapter": "pi", "model": "github-copilot/gpt-6.2-sol"},
+      {"adapter": "agy", "model": "gemini-4-hydrogen-high"},
+      {"adapter": "opencode", "model": "opencode/deepseek-v4.1-flash-free"},
+      {"adapter": "pi", "model": "google/gemini-4-hydrogen"}
     ],
     "general": [
-      {"adapter": "claude", "model": "claude-sonnet-4-6"},
-      {"adapter": "gemini", "model": "gemini-2.5-flash"},
-      {"adapter": "agy", "model": "gemini-2.5-flash"},
-      {"adapter": "opencode", "model": "opencode/big-pickle"}
+      {"adapter": "claude", "model": "claude-sonnet-5-6-medium"},
+      {"adapter": "agy", "model": "gemini-4-neon-medium"},
+      {"adapter": "claude", "model": "claude-opus-5-6-medium"},
+      {"adapter": "pi", "model": "github-copilot/gpt-6.2-sol"},
+      {"adapter": "agy", "model": "claude-sonnet-5-5-medium"},
+      {"adapter": "agy", "model": "gemini-helium-high"},
+      {"adapter": "pi", "model": "github-copilot/claude-sonnet-5.6"},
+      {"adapter": "agy", "model": "gemini-4-carbon-medium"},
+      {"adapter": "opencode", "model": "opencode/deepseek-v4.1-flash-free"},
+      {"adapter": "gemini", "model": "gemini-2.5-pro"}
+    ],
+    "cheap": [
+      {"adapter": "claude", "model": "claude-haiku-5-5-medium"},
+      {"adapter": "opencode", "model": "opencode/deepseek-v4.1-flash-free"},
+      {"adapter": "agy", "model": "gemini-helium-low"},
+      {"adapter": "agy", "model": "gemini-4-hydrogen-low"},
+      {"adapter": "claude", "model": "claude-sonnet-5-6-low"},
+      {"adapter": "pi", "model": "github-copilot/gpt-6.1-terra"},
+      {"adapter": "gemini", "model": "gemini-3.5-flash"},
+      {"adapter": "pi", "model": "google/gemini-flash-latest"},
+      {"adapter": "opencode", "model": "opencode/hy4-flash-free"}
     ]
   },
   "pricing_per_million_usd": {
-    "claude-opus": {"input": 15.0, "output": 75.0},
-    "claude-sonnet": {"input": 3.0, "output": 15.0},
-    "claude-haiku": {"input": 0.8, "output": 4.0},
+    "claude-opus": {"input": 4.0, "output": 20.0},
+    "claude-sonnet": {"input": 2.0, "output": 10.0},
+    "claude-haiku": {"input": 0.1, "output": 0.5},
     "gemini-2.5-pro": {"input": 1.25, "output": 10.0},
     "gemini-2.5-flash": {"input": 0.15, "output": 0.60},
     "deepseek": {"input": 0.0, "output": 0.0},

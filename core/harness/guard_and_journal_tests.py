@@ -201,7 +201,7 @@ class TestAgyQuotaIsolation(unittest.TestCase):
 
         p1 = parse_model("agy", "gemini-helium-high", "Gemini Helium (High)")
         self.assertEqual(p1["family"], "gemini-helium")
-        self.assertEqual(p1["tier"], "flagship")
+        self.assertEqual(p1["tier"], "strong")
         p2 = parse_model("agy", "gemini-pro-orchestrator-neon", "Orchestrator (Neon)")
         self.assertEqual(p2["family"], "gemini-pro-orchestrator-neon")
 

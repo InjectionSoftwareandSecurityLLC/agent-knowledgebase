@@ -204,11 +204,16 @@ class PushGuardEnv:
         self.session_id = (req.session_id if req else "") or ""
         self.kb_root = (req.kb_root if req else "") or ""
         self.current_theme = (req.current_theme if req else "") or ""
+        self.workspace = (req.workspace_path if req else "") or ""
         self._tmpdir: str | None = None
 
     def __enter__(self) -> dict:
         env = dict(os.environ)
         env.update(self.extra_env)
+        if self.workspace:
+            # Setting a child's cwd doesn't change the PWD it inherits, and some CLIs (OpenCode)
+            # trust PWD: they'd run in the server's folder, with the wrong AGENTS.md and paths.
+            env["PWD"] = self.workspace
         if self.kb_root:
             env["KB_HARNESS_KB_ROOT"] = self.kb_root
         if self.theme_inbox and self.theme_token:

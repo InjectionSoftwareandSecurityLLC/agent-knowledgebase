@@ -10,61 +10,25 @@ exhausted, busy, unauthenticated, vetoed, cooled-down, or `usage_credits` models
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Callable
 
+from .model_registry import BUNDLED_MODELS_PATH
 from .quota import FALLBACK_MIN_TIERS, is_option_eligible, pick_fallback
 
 BUILTIN_COMBO_NAMES = ("knowledge", "code", "cheap", "general")
 
-DEFAULT_COMBOS: dict[str, list[dict[str, Any]]] = {
-    # Accuracy-first (wiki, skills, citations): flagship/strong models only, cross-bucket failover.
-    "knowledge": [
-        {"adapter": "claude", "model": "sonnet"},
-        {"adapter": "agy", "model": "gemini-4-neon-medium"},
-        {"adapter": "agy", "model": "claude-sonnet-5-5-medium"},
-        {"adapter": "claude", "model": "opus"},
-        {"adapter": "agy", "model": "claude-opus-5-5-medium"},
-        {"adapter": "agy", "model": "gemini-4-neon-high"},
-        {"adapter": "agy", "model": "gemini-4-carbon-medium"},
-        {"adapter": "gemini", "model": "gemini-2.5-pro"},
-    ],
-    # Implementation, debugging, refactors: strong daily drivers -> cross-pool Claude -> zero-retention free failover.
-    "code": [
-        {"adapter": "agy", "model": "gemini-4-neon-medium"},
-        {"adapter": "claude", "model": "sonnet"},
-        {"adapter": "agy", "model": "claude-sonnet-5-5-medium"},
-        {"adapter": "agy", "model": "claude-opus-5-5-medium"},
-        {"adapter": "claude", "model": "opus"},
-        {"adapter": "agy", "model": "gemini-4-carbon-medium"},
-        {"adapter": "opencode", "model": "opencode/deepseek-v4.1-flash-free"},
-        {"adapter": "opencode", "model": "opencode/hy4-flash-free"},
-        {"adapter": "gemini", "model": "gemini-2.5-pro"},
-        {"adapter": "pi", "model": "google/gemini-4-hydrogen"},
-    ],
-    # Subagents, mechanical edits, bounded lookups: snappy low-cost tiers first, then $0 OpenCode Zen failover.
-    "cheap": [
-        {"adapter": "claude", "model": "haiku"},
-        {"adapter": "agy", "model": "gemini-4-hydrogen-low"},
-        {"adapter": "agy", "model": "gemini-4-carbon-low"},
-        {"adapter": "gemini", "model": "gemini-3.5-flash"},
-        {"adapter": "pi", "model": "google/gemini-flash-latest"},
-        {"adapter": "opencode", "model": "opencode/deepseek-v4.1-flash-free"},
-        {"adapter": "opencode", "model": "opencode/hy4-flash-free"},
-    ],
-    # Everyday mixed tasks: strong value first, smooth cross-provider failover.
-    "general": [
-        {"adapter": "claude", "model": "sonnet"},
-        {"adapter": "agy", "model": "gemini-4-neon-medium"},
-        {"adapter": "agy", "model": "claude-sonnet-5-5-medium"},
-        {"adapter": "agy", "model": "gemini-4-carbon-medium"},
-        {"adapter": "agy", "model": "claude-opus-5-5-medium"},
-        {"adapter": "claude", "model": "opus"},
-        {"adapter": "opencode", "model": "opencode/deepseek-v4.1-flash-free"},
-        {"adapter": "opencode", "model": "opencode/hy4-flash-free"},
-        {"adapter": "gemini", "model": "gemini-2.5-pro"},
-    ],
-}
+# Shipped chains live in models.json (`default_combos`), so there is one list to update when a
+# model is released; the evidence for the order is in quota.FAMILIES. Entries name exact ids with
+# their effort, because the Claude CLI's bare aliases lag a release. In short:
+#   knowledge  accuracy first: strongest models at high effort
+#   code       strongest coding models at the effort where more stops paying, then other pools
+#   general    best value among strong models
+#   cheap      bounded subagent work: lowest cost first
+DEFAULT_COMBOS: dict[str, list[dict[str, Any]]] = json.loads(
+    BUNDLED_MODELS_PATH.read_text(encoding="utf-8")
+)["default_combos"]
 
 _COMBO_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 

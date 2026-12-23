@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 KB_ROOT = Path(__file__).resolve().parents[2]
 if str(KB_ROOT) not in sys.path:
     sys.path.insert(0, str(KB_ROOT))
 
-from core.harness.adapters.base import DELEGATION_PROMPT
+from core.harness.adapters import claude as claude_adapter
+from core.harness.adapters.base import DELEGATION_PROMPT, PushGuardEnv, RunRequest
 from core.harness.capabilities import verify_parity
 from core.harness.combos import (
     DEFAULT_COMBOS,
@@ -25,9 +29,13 @@ from core.harness.combos import (
     resolve_combo,
 )
 from core.harness.costs import estimate_cost, load_pricing, lookup_price, summarize_costs
-from core.harness.quota import is_option_eligible, pick_fallback, rank_options
+from core.harness.quota import is_option_eligible, parse_model, pick_fallback, rank_options
 from core.harness.store import SessionStore
 from core.harness.subagent import dispatch_subagent
+
+_spec = importlib.util.spec_from_file_location("kb_installer", KB_ROOT / "core" / "skills" / "setup" / "install.py")
+installer = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(installer)
 
 
 def _mock_detected_and_quotas():
@@ -192,7 +200,7 @@ class Phase5Tests(unittest.TestCase):
             st.add_message(sess["id"], "assistant", "Done.", meta={"usage": {"input_tokens": 50_000, "output_tokens": 10_000}})
 
             summary = summarize_costs(tpath, db_path=db_path, days=30)
-            self.assertAlmostEqual(summary["windows"]["today"]["list_usd"], 0.6, places=4)
+            self.assertAlmostEqual(summary["windows"]["today"]["list_usd"], 0.4, places=4)  # $2 in, $10 out per 1M
             self.assertEqual(summary["windows"]["today"]["metered_usd"], 0.0)
             self.assertEqual(len(summary["by_model"]), 2)
             self.assertEqual(len(summary["by_session"]), 1)
@@ -273,6 +281,81 @@ class Phase5Tests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, f"{subcmd} failed: {proc.stderr}")
             data = json.loads(proc.stdout)
             self.assertTrue(data.get("ok"), f"{subcmd} returned ok=False: {data}")
+
+
+class NewModelRoutingTests(unittest.TestCase):
+    """2026-12-23: Claude 5.6 and Copilot's models were unknown to the ranking, so they scored as weak."""
+
+    def test_new_models_are_known_and_ranked(self):
+        def parsed(adapter, model):
+            return parse_model(adapter, model, model)
+
+        opus = parsed("claude", "claude-opus-5-6-high")
+        self.assertEqual(opus["tier"], "flagship")
+        # Copilot spells Claude ids with a dot; it is the same family.
+        self.assertEqual(parsed("opencode", "github-copilot/claude-opus-5.6")["family"], opus["family"])
+        scores = [parsed("claude", m)["base_score"] for m in (
+            "claude-opus-5-6-high", "claude-sonnet-5-6-high", "claude-opus-5-5-high",
+            "claude-sonnet-5-5-high", "claude-haiku-5-5-high")]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+
+    def test_default_chains_come_from_models_json(self):
+        path = KB_ROOT / "core" / "harness" / "models.json"
+        bundled = json.loads(path.read_text(encoding="utf-8"))["default_combos"]
+        self.assertEqual(set(DEFAULT_COMBOS), set(bundled))
+        self.assertTrue({"knowledge", "code", "general", "cheap"} <= set(bundled))
+
+    def test_claude_aliases_follow_the_catalog(self):
+        catalog = [{"id": "claude-opus-5-6-high"}, {"id": "claude-opus-5-5-high"}, {"id": "claude-sonnet-5-6"},
+                   {"id": "claude-fable-5-2", "billing": "usage_credits"}]
+        with mock.patch.object(claude_adapter, "_catalog_models", return_value=catalog), \
+                mock.patch.dict(os.environ, {"ANTHROPIC_DEFAULT_SONNET_MODEL": "mine"}):
+            os.environ.pop("ANTHROPIC_DEFAULT_OPUS_MODEL", None)
+            self.assertEqual(claude_adapter._alias_env(), {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"})
+
+
+class OpenCodeRulesTests(unittest.TestCase):
+    """OpenCode takes its folder from $PWD and lists every nested skill, which buried AGENTS.md."""
+
+    def test_child_pwd_is_the_workspace(self):
+        with tempfile.TemporaryDirectory() as td:
+            req = RunRequest(session_id="t", prompt="hi", workspace_path=td, kb_root=str(KB_ROOT))
+            with PushGuardEnv(req=req) as env:
+                self.assertEqual(env["PWD"], td)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_plugin_hides_nested_skills_and_asks_before_risky_git(self):
+        plugin = KB_ROOT / "core" / "harness" / "adapters" / "opencode_claims_plugin.js"
+        js = (f"const m = await import({json.dumps(plugin.as_uri())}); const c = {{}};"
+              "const h = await m.KbParallelClaims({directory: '/'}); await h.config(c);"
+              "console.log(JSON.stringify(c));")
+        base = {k: v for k, v in os.environ.items() if not k.startswith("KB_")}
+        with tempfile.TemporaryDirectory() as home:
+            def run(**extra):
+                r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True,
+                                   timeout=60, env={**base, "HOME": home, **extra})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                return json.loads(r.stdout)
+            terminal, chat = run(), run(KB_HARNESS_KB_ROOT=str(KB_ROOT))
+        for cfg in (terminal, chat):
+            self.assertEqual(cfg["permission"]["skill"].get("grill"), "deny")
+            self.assertNotIn("engineering", cfg["permission"]["skill"])
+        self.assertEqual(terminal["permission"]["bash"]["git push*"], "ask")
+        self.assertEqual(terminal["instructions"], [str(KB_ROOT / "AGENTS.md")])
+        self.assertNotIn("bash", chat["permission"])  # harness chats have the git shim
+        self.assertNotIn("instructions", chat)
+
+    def test_installer_writes_checks_and_removes_the_plugin(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "plugins" / "agent_knowledgebase.js"
+            self.assertTrue(installer.sync_opencode_plugin(p, KB_ROOT, True))
+            self.assertEqual(installer.sync_opencode_plugin(p, KB_ROOT, False), [])
+            self.assertEqual(installer.sync_opencode_plugin(p, KB_ROOT, True), [])
+            self.assertTrue(installer._remove_opencode_plugin(p, False))
+            self.assertFalse(p.exists())
+            p.write_text("// someone else's plugin", encoding="utf-8")
+            self.assertTrue(installer.sync_opencode_plugin(p, KB_ROOT, False))
+            self.assertIsNone(installer._remove_opencode_plugin(p, False))
 
 
 if __name__ == "__main__":

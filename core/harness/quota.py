@@ -9,8 +9,8 @@ Combines:
    `~/.config/kb-harness/quota_state.json`, so an adapter that hits a 429 or a
    usage limit is cooled down until its reset time and bypassed.
 3. Model-first ranking: every (adapter, model id) is parsed into a model
-   *family* (e.g. "Claude Opus 5.5") and an *effort* level. `recommend_best`
-   picks the strongest family with headroom (Opus 5.5 High by default), then
+   *family* (e.g. "Claude Opus 5.6") and an *effort* level. `recommend_best`
+   picks the strongest family with headroom (Opus 5.6 High by default), then
    the best harness for that model; `build_catalog` gives the UI one row per
    model with every harness that can run it and that harness's live window.
 
@@ -76,35 +76,55 @@ EFFORT_ADJ = {"high": 0.0, "xhigh": -0.5, "max": -1.5, "default": -1.0, "medium"
 EFFORT_RE = re.compile(r"^(?P<base>.+?)[-:](?P<effort>low|medium|high|xhigh|max)$", re.I)
 
 # (family_key, regex on the provider-stripped, effort-stripped id, label, base score, tier, vendor)
+#
+# Base scores order models by published evidence, not by vendor (reviewed 2026-12-23):
+#   TB = Terminal-Bench 4.1 on vals.ai, one harness for every model (independent)
+#   AA = Artificial Analysis Intelligence Index v5.1, best effort (independent)
+#   FC = FrontierCode 2.0 Main, from Anthropic's 5.6 launch page (vendor-reported)
+# Rows with no figures are older or unmeasured models, placed below their successors.
+# Unlisted models score 50/"fast", so a new release must be added here to be auto-picked.
+# The bare aliases `opus`/`sonnet` are what the Claude CLI resolves them to (5.5 in 2.1.346).
 FAMILIES: list[tuple[str, str, str, int, str, str]] = [
-    ("claude-opus-5.5", r"^(claude-)?opus(-5-5)?$", "Claude Opus 5.5", 100, "flagship", "anthropic"),
-    ("claude-fable-5.2", r"^(claude-)?fable-5-2$", "Claude Fable 5.2", 98, "flagship", "anthropic"),
+    ("claude-opus-5.6", r"^(claude-)?opus-5-6$", "Claude Opus 5.6", 100, "flagship", "anthropic"),  # TB 67.2 AA 65 FC 57.6
+    ("claude-fable-5.2", r"^(claude-)?fable-5-2$", "Claude Fable 5.2", 98, "flagship", "anthropic"),  # TB 66.2 AA 62 FC 50.2
     ("claude-mythos-5.2", r"^(claude-)?mythos-5-2$", "Claude Mythos 5.2", 97, "flagship", "anthropic"),
-    ("claude-fable-5.1", r"^(claude-)?fable-5-1$", "Claude Fable 5.1", 96, "flagship", "anthropic"),
-    ("claude-fable-5", r"^(claude-)?fable-5$", "Claude Fable 5", 95, "flagship", "anthropic"),
-    ("claude-mythos-5.1", r"^(claude-)?mythos-5-1$", "Claude Mythos 5.1", 94, "flagship", "anthropic"),
-    ("claude-opus-5", r"^(claude-)?opus-5$", "Claude Opus 5", 93, "flagship", "anthropic"),
-    ("claude-mythos-5", r"^(claude-)?mythos-5$", "Claude Mythos 5", 93, "flagship", "anthropic"),
-    ("claude-opus-4.8", r"^(claude-)?opus-4-8$", "Claude Opus 4.8", 91, "flagship", "anthropic"),
-    ("claude-opus-4.7", r"^(claude-)?opus-4-7$", "Claude Opus 4.7", 89, "flagship", "anthropic"),
-    ("claude-opus-4.6", r"^(claude-)?opus-4-6$", "Claude Opus 4.6", 87, "flagship", "anthropic"),
-    ("gemini-4-neon", r"^gemini-4-neon$", "Gemini 4 Neon", 92, "flagship", "google"),
+    ("gpt-6.3-astra", r"^gpt-6\.3-astra$", "GPT-6.3 Astra", 97, "flagship", "openai"),  # TB 71.7 AA 61 FC 44.1
+    ("claude-sonnet-5.6", r"^(claude-)?sonnet-5-6$", "Claude Sonnet 5.6", 94, "strong", "anthropic"),  # TB 62.6 AA 59 FC 52.1
+    ("gemini-4-neon", r"^gemini-4-neon$", "Gemini 4 Neon", 93, "flagship", "google"),  # TB 63.6 AA 59 FC 46.2
+    ("gpt-6.2-astra", r"^gpt-6\.2-astra$", "GPT-6.2 Astra", 92, "flagship", "openai"),  # TB 65.7
+    ("claude-opus-5.5", r"^(claude-)?opus(-5-5)?$", "Claude Opus 5.5", 91, "flagship", "anthropic"),  # TB 62.1 AA 55 FC 47.3
     ("gemini-pro-orchestrator-neon", r"^gemini-pro-orchestrator-neon$", "Orchestrator (Neon)", 90, "flagship", "google"),
-    ("gemini-helium", r"^gemini-helium$", "Gemini Helium", 88, "flagship", "google"),
-    ("claude-sonnet-5.5", r"^(claude-)?sonnet(-5-5)?$", "Claude Sonnet 5.5", 84, "strong", "anthropic"),
+    ("claude-fable-5.1", r"^(claude-)?fable-5-1$", "Claude Fable 5.1", 90, "flagship", "anthropic"),
+    ("claude-mythos-5.1", r"^(claude-)?mythos-5-1$", "Claude Mythos 5.1", 89, "flagship", "anthropic"),
+    ("gemini-4-carbon", r"^gemini-4-carbon$", "Gemini 4 Carbon", 89, "flagship", "google"),  # TB 64.1 AA 55
+    ("claude-sonnet-5.5", r"^(claude-)?sonnet(-5-5)?$", "Claude Sonnet 5.5", 88, "strong", "anthropic"),  # TB 63.6 AA 52 FC 42.2
+    ("claude-fable-5", r"^(claude-)?fable-5$", "Claude Fable 5", 88, "flagship", "anthropic"),
+    ("gemini-pro-orchestrator", r"^gemini-pro-orchestrator$", "Orchestrator (Carbon)", 87, "strong", "google"),
+    ("gpt-6.2-sol", r"^gpt-6\.2-sol$", "GPT-6.2 Sol", 87, "strong", "openai"),  # TB 58.1 AA 54 FC 43.8
+    ("claude-mythos-5", r"^(claude-)?mythos-5$", "Claude Mythos 5", 87, "flagship", "anthropic"),
+    ("claude-opus-5", r"^(claude-)?opus-5$", "Claude Opus 5", 87, "flagship", "anthropic"),
+    ("kimi-k3.1-pro", r"^kimi-k3\.1-pro$", "Kimi K3.1 Pro", 85, "strong", "other"),  # TB 64.1 AA 43
+    ("gpt-6.1-sol", r"^gpt-6\.1-sol$", "GPT-6.1 Sol", 84, "strong", "openai"),  # TB 55.6
+    ("claude-opus-4.8", r"^(claude-)?opus-4-8$", "Claude Opus 4.8", 84, "flagship", "anthropic"),
+    ("gemini-helium", r"^gemini-helium$", "Gemini Helium", 83, "strong", "google"),  # TB 47.0 AA 55 FC 37.0
+    ("gemini-4-hydrogen", r"^gemini-4-hydrogen$", "Gemini 4 Hydrogen", 82, "strong", "google"),  # TB 53.5 AA 50
     ("claude-sonnet-5", r"^(claude-)?sonnet-5$", "Claude Sonnet 5", 82, "strong", "anthropic"),
-    ("claude-sonnet-4.6", r"^(claude-)?sonnet-4-6$", "Claude Sonnet 4.6", 80, "strong", "anthropic"),
-    ("gemini-4-carbon", r"^gemini-4-carbon$", "Gemini 4 Carbon", 79, "strong", "google"),
-    ("gemini-pro-orchestrator", r"^gemini-pro-orchestrator$", "Orchestrator (Carbon)", 78, "strong", "google"),
-    ("gemini-4-hydrogen", r"^gemini-4-hydrogen$", "Gemini 4 Hydrogen", 75, "strong", "google"),
+    ("claude-opus-4.7", r"^(claude-)?opus-4-7$", "Claude Opus 4.7", 82, "flagship", "anthropic"),
+    ("gpt-6.1-terra", r"^gpt-6\.1-terra$", "GPT-6.1 Terra", 80, "strong", "openai"),  # TB 51.0 AA 47
+    ("claude-opus-4.6", r"^(claude-)?opus-4-6$", "Claude Opus 4.6", 80, "flagship", "anthropic"),
+    ("claude-sonnet-4.6", r"^(claude-)?sonnet-4-6$", "Claude Sonnet 4.6", 77, "strong", "anthropic"),
     ("gemini-2.5-pro", r"^gemini-2\.5-pro$", "Gemini 2.5 Pro", 71, "strong", "google"),
+    ("deepseek-v4.1-flash", r"^deepseek-v4\.1-flash(-free)?$", "DeepSeek V4.1 Flash", 70, "fast", "other"),  # TB 45.0 AA 38
+    ("claude-haiku-5.5", r"^(claude-)?haiku(-5-5)?$", "Claude Haiku 5.5", 62, "fast", "anthropic"),  # TB 35.9 AA 34
+    ("grok-4.7", r"^grok-4\.7$", "Grok 4.7", 60, "fast", "other"),  # AA 34
     ("gemini-3.8-flash", r"^gemini-3\.8-flash$", "Gemini 3.8 Flash", 58, "fast", "google"),
     ("gemini-3.5-flash", r"^gemini-3\.5-flash$", "Gemini 3.5 Flash", 56, "fast", "google"),
     ("gemini-flash-latest", r"^gemini-flash-latest$", "Gemini Flash (latest)", 55, "fast", "google"),
     ("gemini-2.5-flash", r"^gemini-2\.5-flash$", "Gemini 2.5 Flash", 54, "fast", "google"),
-    ("claude-haiku-5.5", r"^(claude-)?haiku(-5-5)?$", "Claude Haiku 5.5", 52, "fast", "anthropic"),
     ("claude-haiku-4.5", r"^(claude-)?haiku-4-5(?:-\d{6,})?$", "Claude Haiku 4.5", 50, "fast", "anthropic"),
     ("gemini-auto", r"^auto$", "Gemini CLI Auto", 50, "fast", "google"),
+    ("gpt-6-luna", r"^gpt-6-luna$", "GPT-6 Luna", 48, "fast", "openai"),  # AA 24
+    ("hy4-flash", r"^hy4-flash(-free)?$", "Hy4 Flash", 46, "fast", "other"),  # TB 14.1 AA 22
     ("gemini-3.1-flash-lite", r"^gemini-3\.1-flash-lite$", "Gemini 3.1 Flash Lite", 45, "fast", "google"),
 ]
 
@@ -200,6 +220,8 @@ def parse_model(adapter_id: str, model_id: str, label: str = "") -> dict:
             base = "sonnet"
         elif adapter_id == "gemini":
             base = "auto"
+    if re.match(r"(claude-)?(opus|sonnet|haiku|fable|mythos)-", base):
+        base = re.sub(r"(?<=\d)\.(?=\d)", "-", base)  # Copilot writes claude-opus-5.6
     for key, pat, flabel, score, tier, vendor in FAMILIES:
         if re.match(pat, base):
             return {
@@ -214,7 +236,7 @@ def parse_model(adapter_id: str, model_id: str, label: str = "") -> dict:
     flabel = re.sub(r"\s*\((low|medium|high|xhigh|max|default)\)\s*$", "", label or mid, flags=re.I).strip()
     flabel = flabel.replace("google/", "") or mid or "Default"
     vendor = "anthropic" if any(t in base for t in ("claude", "opus", "sonnet", "haiku", "fable", "mythos")) else (
-        "google" if "gemini" in base else "other")
+        "google" if "gemini" in base else ("openai" if base.startswith("gpt-") else "other"))
     return {
         "family": base or f"{adapter_id}-default",
         "family_label": flabel,
@@ -1234,7 +1256,7 @@ def recommend_best(
 ) -> dict:
     """Pick the best (model, harness): strongest family with headroom, then its best harness.
 
-    Defaults to Claude Opus 5.5 (High) when any harness has headroom for it.
+    Defaults to Claude Opus 5.6 (High) when any harness has headroom for it.
     """
     eligible, exhausted, unauth = rank_options(detected, quotas, enabled_ids, preference)
 

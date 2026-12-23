@@ -80,6 +80,15 @@ The tables below and [brief_template.md](brief_template.md) assume extraction fr
 
 Quality varied more by agent than by model. One Sonnet agent invented quotations and fixed them only because the citation review caught them. Another skipped a required section on 30 pages. A cheaper model is only cheaper with the full gate behind it. Before trusting a model on a new kind of job, trial it on one slice and compare with the gate's findings.
 
+### Current models (checked 2026-12-23)
+
+The routing chains live in `default_combos` in [models.json](../../harness/models.json) and the family scores in [quota.py](../../harness/quota.py); change those when a model ships, not this summary.
+
+- **Opus 5.6** leads the lineup: 57.6 on FrontierCode 2.0 against 47.3 for Opus 5.5 ([Anthropic](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6), the vendor's own numbers).
+- **Sonnet 5.6 against Opus 5.5:** ahead on FrontierCode (52.1 to 47.3), level on the independent [Terminal-Bench 4.1 run](https://www.vals.ai/benchmarks/terminal-bench-4-1) (62.6 to 62.1) at about a seventh of the cost, and behind on ProgramBench (80.5 to 91.2, [llm-stats](https://llm-stats.com/blog/research/claude-opus-5-6-sonnet-5-6-launch)). So give coding subagents Sonnet 5.6. The `code` chain for a main chat starts with Opus 5.6 at medium effort, then Sonnet 5.6 at high.
+- **GPT-6.3 Astra** tops that independent Terminal-Bench run (71.7 to Opus 5.6's 67.2), so it sits high in the `code` chain.
+- **Claude Code's `opus` and `sonnet` aliases can lag a release** (2.1.346 still maps both to 5.5). Harness chats pin them to the newest listed model. In a plain terminal, set `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL`, or name the full id.
+
 ### Model tiers across harnesses
 
 The table above uses Claude Code's trialled families (`opus`, `sonnet`, `haiku`). When working in another harness, map the same three tiers and still trial each new model on one gated slice before scaling:
@@ -90,7 +99,7 @@ The table above uses Claude Code's trialled families (`opus`, `sonnet`, `haiku`)
 | **Structured / authoring** (clean extraction, domain authoring, reviews, web research) | `sonnet` | `flash` (escalate to `pro` / `inherit` if gate fails) | Antigravity also exposes `research` (read-only), `browser`, and `image-generator` subagents |
 | **Tool-backed / mechanical** (log mining, inventories, tool-backed checks) | `haiku` | `flash_lite` (escalate to `flash` if sample check fails) | Tool carries the hard part; lead spot-checks |
 
-For **cross-model** second opinions or switching providers: Antigravity exposes both Gemini 4 and Claude 5.5 models natively (`agy models`), any harness (including Claude Code) can delegate read-only Gemini prompts through [ask_gemini](../ask_gemini/SKILL.md) via `pi -p` (public/non-sensitive material only while on an unbilled AI Studio key), and any harness or subagent can delegate uncensored, classifier-blocked, or open-weight reasoning prompts to the Colab-hosted abliterated DeepSeek-V4-Flash (284B) through [ask_deepseek](../ask_deepseek/SKILL.md) via [`ask_deepseek.py`](../ask_deepseek/ask_deepseek.py) (batch prompts while the A100 is warm, offload compaction to a faster model whenever one is available via `~/.pi/agent/extensions/fast-deepseek-compaction.ts`, and stop the VM afterward). Log non-Claude trials in `wiki/_drafts/subagent_delegation.md` alongside the Claude trials.
+For **cross-model** second opinions or switching providers: Antigravity exposes both Gemini 4 and Claude models natively (`agy models`), any harness (including Claude Code) can delegate read-only Gemini prompts through [ask_gemini](../ask_gemini/SKILL.md) via `pi -p` (public/non-sensitive material only while on an unbilled AI Studio key), and any harness or subagent can delegate uncensored, classifier-blocked, or open-weight reasoning prompts to the Colab-hosted abliterated DeepSeek-V4-Flash (284B) through [ask_deepseek](../ask_deepseek/SKILL.md) via [`ask_deepseek.py`](../ask_deepseek/ask_deepseek.py) (batch prompts while the A100 is warm, offload compaction to a faster model whenever one is available via `~/.pi/agent/extensions/fast-deepseek-compaction.ts`, and stop the VM afterward). Log non-Claude trials in `wiki/_drafts/subagent_delegation.md` alongside the Claude trials.
 
 ## Tools make cheaper models enough
 

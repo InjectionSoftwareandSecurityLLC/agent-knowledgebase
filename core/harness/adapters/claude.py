@@ -52,10 +52,29 @@ def _effort_variants(slug: str, name: str, section: str = "main") -> list[dict]:
 
 
 DEFAULT_MODELS = (
-    _effort_variants("opus", "Opus 5.5")
-    + _effort_variants("sonnet", "Sonnet 5.5")
-    + _effort_variants("haiku", "Haiku 5.5")
+    _effort_variants("claude-opus-5-6", "Opus 5.6")
+    + _effort_variants("claude-sonnet-5-6", "Sonnet 5.6")
+    + _effort_variants("claude-haiku-5-5", "Haiku 5.5")
+    + _effort_variants("claude-opus-5-5", "Opus 5.5")
+    + _effort_variants("claude-sonnet-5-5", "Sonnet 5.5")
 )
+
+
+def _alias_env() -> dict[str, str]:
+    """Pin the CLI's `opus`/`sonnet`/`haiku` aliases (used by subagents) to the newest listed model.
+
+    The aliases can lag a release: 2.1.346 still maps opus and sonnet to 5.5 with 5.6 available.
+    The catalog lists each family newest first. A value the user already set wins.
+    """
+    out: dict[str, str] = {}
+    for m in _catalog_models():
+        mm = re.match(r"^(claude-(opus|sonnet|haiku)-\d+(?:-\d{1,2})?)(?:-(?:low|medium|high|xhigh|max))?$", m["id"])
+        if not mm or m.get("section", "main") != "main" or m.get("billing") == "usage_credits":
+            continue
+        key = f"ANTHROPIC_DEFAULT_{mm.group(2).upper()}_MODEL"
+        if key not in os.environ:
+            out.setdefault(key, mm.group(1))
+    return out
 
 
 def _catalog_models() -> list[dict]:
@@ -495,7 +514,7 @@ class ClaudeAdapter(BaseAdapter):
         emitted = False
         sub_notes = 0
         open_steps: dict[str, dict] = {}
-        with PushGuardEnv(allow_push=req.allow_push, req=req) as env:
+        with PushGuardEnv(allow_push=req.allow_push, extra_env=_alias_env(), req=req) as env:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 cwd=req.workspace_path,
