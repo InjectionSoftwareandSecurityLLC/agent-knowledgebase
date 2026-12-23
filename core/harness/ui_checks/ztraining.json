@@ -1,5 +1,9 @@
 [
  {
+  "name": "training: the refusals below are deliberate (ask twice, then a stale approval)",
+  "page_errors": {"status of 428": 2, "status of 409": 1}
+ },
+ {
   "name": "training: open a chat on a model that may train",
   "eval": "(KBDock.applyPreset('Chat'), KBDock.show('chat'), true)"
  },

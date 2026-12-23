@@ -62,7 +62,7 @@
     wake: false, wakeRecog: null, localOn: false, lock: null, lockSeq: 0, lockRelease: null, wakePaused: false, awaiting: false, awaitingTimer: 0,
     speaking: false, thinking: false, thinkingTimer: 0, orbHideTimer: 0, resumeTimer: 0,
     queue: [], actx: null, lastSpokeAt: 0, level: 0, phase: "idle", phaseText: "", heard: "", lastWake: null,
-    training: null, said: [], score: null, scoreTimer: 0,
+    training: null, said: [], speechId: 0, score: null, scoreTimer: 0,
     // The spoken turn in flight: what was already said early, and whether work followed it.
     turn: { active: false, text: "", spoken: "", workAfter: false, filler: 0, progress: 0, step: "", stepObj: null },
   };
@@ -355,6 +355,7 @@
 
   // ------------------------------------------------------------------ speech out (queued)
   function haltSpeech() {
+    st.speechId += 1;  // whatever is still loading or playing is no longer wanted
     if (st.audio) { try { st.audio.pause(); } catch { /* no source */ } }
     try { if (global.speechSynthesis) global.speechSynthesis.cancel(); } catch { /* unsupported */ }
     st.speaking = false;
@@ -376,8 +377,9 @@
   function speakNow(clean) {
     st.speaking = true;  // set before the async TTS fetch so queued text waits its turn
     st.lastSpokeAt = Date.now();
-    if (st.settings.engine === "server" && st.serverAvailable) serverSpeak(clean).catch(() => browserSpeak(clean));
-    else browserSpeak(clean);
+    const id = st.speechId += 1;
+    if (st.settings.engine === "server" && st.serverAvailable) serverSpeak(clean, id).catch(() => browserSpeak(clean, id));
+    else browserSpeak(clean, id);
   }
   function playNext() { const next = st.queue.shift(); if (next) speakNow(next); else onSpeechEnd(); }
   function enqueue(text) {
@@ -418,10 +420,14 @@
       setTimeout(done, 1500);
     });
   }
-  async function browserSpeak(text) {
+  // `id`: this speech, so one stopped while its audio was loading stays silent and its late
+  // events can't end the speech that replaced it.
+  async function browserSpeak(text, id) {
+    if (id !== st.speechId) return;
     const synth = global.speechSynthesis;
     if (!synth) { onSpeechEnd(); return; }
     await voicesReady();
+    if (id !== st.speechId) return;
     const clean = stripMarkdown(text);
     if (!clean) { onSpeechEnd(); return; }
     st.speaking = true;
@@ -431,17 +437,17 @@
     const v = pickVoice();
     if (v) u.voice = v;
     u.rate = 0.92; u.pitch = 0.82;
-    u.onend = () => onSpeechEnd();
-    u.onerror = () => onSpeechEnd();
+    u.onend = u.onerror = () => { if (id === st.speechId) onSpeechEnd(); };
     try { synth.cancel(); synth.speak(u); } catch { onSpeechEnd(); }
   }
-  async function serverSpeak(text) {
+  async function serverSpeak(text, id) {
     const body = { text };
     if (st.settings.voice) body.voice = st.settings.voice;
     if (st.settings.rate) body.rate = st.settings.rate;
     const res = await fetch("/api/voice/tts", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() }, body: JSON.stringify(body) });
     if (!res.ok) throw new Error("tts " + res.status);
     const blob = await res.blob();
+    if (id !== st.speechId) return;
     const url = URL.createObjectURL(blob);
     if (st.audioUrl) { try { URL.revokeObjectURL(st.audioUrl); } catch { /* already revoked */ } }
     st.audioUrl = url;
@@ -453,9 +459,9 @@
     orbState("speaking", plain.length > 70 ? plain.slice(0, 68) + "…" : plain);
     a.onended = () => {
       if (st.audioUrl === url) { try { URL.revokeObjectURL(url); } catch { /* already revoked */ } st.audioUrl = null; }
-      onSpeechEnd();
+      if (id === st.speechId) onSpeechEnd();
     };
-    a.onerror = () => onSpeechEnd();
+    a.onerror = () => { if (id === st.speechId) onSpeechEnd(); };
     await a.play();
   }
   async function testVoice() {
@@ -1238,6 +1244,8 @@
   }
   function syncWakeTemplates() {
     if (!K() || !K().sync) return;
+    const app = global.KBApp;
+    if (!app || (app.signedIn && !app.signedIn())) return;  // login page; kb:sessions calls again after
     K().sync().then((changed) => {
       if (!changed) return;
       renderPanel();

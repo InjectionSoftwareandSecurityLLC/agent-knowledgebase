@@ -28,3 +28,5 @@ security domain.
 | [Running Models Locally](running_models_locally.md) | Open weights, quantization, llama.cpp/Ollama, the trade-offs |
 | [Machine Learning Workflow Basics](machine_learning_workflow_basics.md) | Train/validation/test, overfitting, metrics, when not to train |
 | [Pi Coding Agent Harness](pi_coding_agent.md) | `pi` config, Keychain `!command` auth, subscription boundaries, `-p` delegation, and multi-harness wiring |
+| [How Agent Harnesses Handle Memory, Routing and Crashes](agent_harness_designs.md) | What hermes-agent, 9router, pi-durable and Flue do, and which ideas are worth borrowing |
+| [Free Live Data for a Voice or Chat Assistant](free_live_data_for_assistants.md) | Keyless web search, exchange rates and weather, and what deserves a tool at all |

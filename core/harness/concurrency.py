@@ -64,6 +64,8 @@ class ConcurrencyManager:
         self._git_busy: bool = False
         self._git_waiting: int = 0
         self._queued: dict[str, dict] = {}
+        self._gate_lock = asyncio.Lock()
+        self._gate_next: asyncio.Task | None = None  # a gate run that hasn't started yet
         self.claims = None  # claims.Registry, set by the server (parallel chats)
 
     def snapshot(self) -> dict:
@@ -179,41 +181,50 @@ class ConcurrencyManager:
 
     async def run_kb_post_write_gate(self) -> dict:
         """Deterministic Layer-1 auto-gate after a KB write turn (zero LLM tokens):
-        integrity_check.py --quick + setup.sh --check + router description token-budget check."""
-        def _run():
-            py = str(self.kb_root / ".venv" / "bin" / "python")
-            if not os.path.exists(py):
-                py = sys.executable
-            ic = str(self.kb_root / "core" / "skills" / "integrity" / "integrity_check.py")
-            r = subprocess.run([py, "-I", ic, "--quick"], cwd=str(self.kb_root), capture_output=True, text=True)
-            out = (r.stdout + "\n" + r.stderr).strip()
-            errs = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("✗")]
+        integrity_check.py --quick + setup.sh --check + router description token-budget check.
+        One run at a time; turns that end while one is running share the next."""
+        if self._gate_next is None:
+            self._gate_next = asyncio.create_task(self._run_gate())
+        return await asyncio.shield(self._gate_next)
 
-            install_py = str(self.kb_root / "core" / "skills" / "setup" / "install.py")
-            setup_sh = str(self.kb_root / "core" / "skills" / "setup" / "setup.sh")
-            if os.path.isfile(install_py):
-                rs = subprocess.run([py, "-I", install_py, "--check"], cwd=str(self.kb_root), capture_output=True, text=True)
-                if rs.returncode != 0:
-                    probs = [ln.strip() for ln in (rs.stdout + "\n" + rs.stderr).splitlines() if "PROBLEM" in ln]
-                    errs.extend(probs or [f"install.py --check exited {rs.returncode}"])
-            elif os.path.isfile(setup_sh):
-                rs = subprocess.run(["bash", setup_sh, "--check"], cwd=str(self.kb_root), capture_output=True, text=True)
-                if rs.returncode != 0:
-                    probs = [ln.strip() for ln in (rs.stdout + "\n" + rs.stderr).splitlines() if "PROBLEM" in ln]
-                    errs.extend(probs or [f"setup.sh --check exited {rs.returncode}"])
+    async def _run_gate(self) -> dict:
+        async with self._gate_lock:
+            self._gate_next = None  # from here on, a later turn needs a fresh run
+            return await asyncio.to_thread(self._gate)
 
-            ok = r.returncode == 0 and not errs
-            ic_summary = out.splitlines()[-1] if out.splitlines() else ""
-            if ok:
-                summary = ic_summary
-            elif errs:
-                summary = "; ".join(errs[:3]) + (f" (+{len(errs) - 3} more)" if len(errs) > 3 else "")
-            else:
-                summary = ic_summary or f"integrity_check exited {r.returncode}"
-            return {
-                "ok": ok,
-                "exit_code": r.returncode,
-                "errors": errs[:15],
-                "summary": summary,
-            }
-        return await asyncio.to_thread(_run)
+    def _gate(self) -> dict:
+        py = str(self.kb_root / ".venv" / "bin" / "python")
+        if not os.path.exists(py):
+            py = sys.executable
+        ic = str(self.kb_root / "core" / "skills" / "integrity" / "integrity_check.py")
+        r = subprocess.run([py, "-I", ic, "--quick"], cwd=str(self.kb_root), capture_output=True, text=True)
+        out = (r.stdout + "\n" + r.stderr).strip()
+        errs = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("✗")]
+
+        install_py = str(self.kb_root / "core" / "skills" / "setup" / "install.py")
+        setup_sh = str(self.kb_root / "core" / "skills" / "setup" / "setup.sh")
+        if os.path.isfile(install_py):
+            rs = subprocess.run([py, "-I", install_py, "--check"], cwd=str(self.kb_root), capture_output=True, text=True)
+            if rs.returncode != 0:
+                probs = [ln.strip() for ln in (rs.stdout + "\n" + rs.stderr).splitlines() if "PROBLEM" in ln]
+                errs.extend(probs or [f"install.py --check exited {rs.returncode}"])
+        elif os.path.isfile(setup_sh):
+            rs = subprocess.run(["bash", setup_sh, "--check"], cwd=str(self.kb_root), capture_output=True, text=True)
+            if rs.returncode != 0:
+                probs = [ln.strip() for ln in (rs.stdout + "\n" + rs.stderr).splitlines() if "PROBLEM" in ln]
+                errs.extend(probs or [f"setup.sh --check exited {rs.returncode}"])
+
+        ok = r.returncode == 0 and not errs
+        ic_summary = out.splitlines()[-1] if out.splitlines() else ""
+        if ok:
+            summary = ic_summary
+        elif errs:
+            summary = "; ".join(errs[:3]) + (f" (+{len(errs) - 3} more)" if len(errs) > 3 else "")
+        else:
+            summary = ic_summary or f"integrity_check exited {r.returncode}"
+        return {
+            "ok": ok,
+            "exit_code": r.returncode,
+            "errors": errs[:15],
+            "summary": summary,
+        }

@@ -425,6 +425,7 @@ class SessionHub:
         self.review_queue = ReviewQueue(Path(cfg.config_dir) / "review_queue.json")
         self.subscribers: dict[str, set[WebSocket]] = defaultdict(set)
         self.active_tasks: dict[str, asyncio.Task] = {}
+        self._gate_tasks: set[asyncio.Task] = set()  # KB integrity checks of replies already shown
         self.cancel_events: dict[str, asyncio.Event] = {}
         self.active_buffers: dict[str, dict] = {}
         self.queued_prompts: dict[str, list[dict]] = defaultdict(list)
@@ -822,6 +823,15 @@ class SessionHub:
             # Session was deleted mid-turn.
             return None
 
+    async def _gate_reply(self, sid: str, message_id: int) -> None:
+        """Check the KB after a write turn and attach the result to its saved reply."""
+        try:
+            result = await self.conc.run_kb_post_write_gate()
+        except Exception as exc:
+            result = {"ok": False, "exit_code": -1, "errors": [str(exc)[:300]], "summary": "the check could not run"}
+        self.store.update_message_meta(sid, message_id, {"gate": result})
+        await self.broadcast(sid, {"type": "gate_result", "message_id": message_id, "data": result})
+
     async def _run_turn(
         self,
         sess: dict,
@@ -1163,16 +1173,14 @@ class SessionHub:
                         buf["seg"] += note
                         await self.broadcast(sid, {"type": "auto_resume_scheduled", "data": scheduled_resume})
 
-            gate_result = None
+            gate_due = False
             if (
                 wrote
                 and ws.get("is_kb")
                 and (self.cfg.data.get("maintenance") or {}).get("auto_gate_after_kb_write", True)
                 and not cancel_ev.is_set()
             ):
-                await self.broadcast(sid, {"type": "status", "text": "Running KB integrity auto-gate..."})
-                gate_result = await self.conc.run_kb_post_write_gate()
-                await self.broadcast(sid, {"type": "gate_result", "data": gate_result})
+                gate_due = True  # runs once the reply is saved: it takes seconds, the answer shouldn't wait
 
             # The answer is what came after the last tool; earlier text is the work log.
             # If the model ended on a tool call, its last narration is the answer.
@@ -1199,8 +1207,6 @@ class SessionHub:
                 meta["cancelled"] = True
                 if buf.get("interrupted"):
                     meta["interrupted"] = True
-            if gate_result is not None:
-                meta["gate"] = gate_result
             if not cancel_ev.is_set():
                 eff_hints = detect_turn_efficiencies(buf["steps"])
                 if eff_hints:
@@ -1218,6 +1224,10 @@ class SessionHub:
             saved = self._safe_add_message(sid, "assistant", final_text, meta=meta)
             if saved is not None:
                 await self.broadcast(sid, {"type": "assistant_message", "message": saved})
+                if gate_due:
+                    gate = asyncio.create_task(self._gate_reply(sid, saved["id"]))
+                    self._gate_tasks.add(gate)  # keep a reference: the loop only holds a weak one
+                    gate.add_done_callback(self._gate_tasks.discard)
                 # Phase 4: soft auto-compact past 40 messages or 60k chars (originals kept in DB).
                 if (self.cfg.data.get("maintenance") or {}).get("auto_compact", True) and not cancel_ev.is_set():
                     try:
@@ -1539,7 +1549,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         js_assets=[
             "/static/chat_search.js?v=20261221a",
             "/static/chat_rename.js?v=20261221a",
-            "/static/combos_costs.js?v=20261223a",
+            "/static/combos_costs.js?v=20261223b",
             "/static/settings_ui.js?v=20261221b",
             "/static/file_manage.js?v=20261221a",
         ],
@@ -2391,22 +2401,27 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
     @app.post("/api/sessions/{session_id}/prompt")
     async def send_prompt(session_id: str, body: SendPromptRequest, request: Request):
         require_auth(request, cfg.data["auth"], check_csrf=True)
-        if body.queue and hub.is_running(session_id):
-            item = await hub.enqueue_prompt(
-                session_id,
-                body.prompt,
-                explicit_allow_push=body.allow_push,
-                voice=body.voice,
-            )
-            return {"ok": True, "queued": True, "item": item, "queue": list(hub.queued_prompts.get(session_id) or [])}
-        msg = await hub.start_turn(
+        if not (body.queue and hub.is_running(session_id)):
+            try:
+                msg = await hub.start_turn(
+                    session_id,
+                    body.prompt,
+                    explicit_allow_push=body.allow_push,
+                    force=body.force,
+                    voice=body.voice,
+                )
+                return {"ok": True, "queued": False, "message": msg}
+            except HTTPException as exc:
+                # The turn before this one was still starting when we looked: queue behind it.
+                if not (body.queue and exc.status_code == 409 and hub.is_running(session_id)):
+                    raise
+        item = await hub.enqueue_prompt(
             session_id,
             body.prompt,
             explicit_allow_push=body.allow_push,
-            force=body.force,
             voice=body.voice,
         )
-        return {"ok": True, "queued": False, "message": msg}
+        return {"ok": True, "queued": True, "item": item, "queue": list(hub.queued_prompts.get(session_id) or [])}
 
     @app.delete("/api/sessions/{session_id}/queue/{item_id}")
     async def delete_queued_prompt(session_id: str, item_id: str, request: Request):

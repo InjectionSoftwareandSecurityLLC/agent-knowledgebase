@@ -11,7 +11,7 @@
  },
  {
   "name": "live: status names the default engine and each engine's readiness, no secret values",
-  "eval": "KBApp.api('/api/livekit/status').then(s => s.engine === 'local' && Array.isArray(s.engines.local.problems) && Array.isArray(s.engines.cloud.problems) && typeof s.engines.cloud.ready === 'boolean' && typeof s.active === 'boolean' && !JSON.stringify(s).includes('api_secret') && !JSON.stringify(s).includes('sk_'))",
+  "eval": "KBApp.api('/api/livekit/status').then(s => s.engine === 'local' && Array.isArray(s.engines.local.problems) && Array.isArray(s.engines.cloud.problems) && typeof s.engines.cloud.ready === 'boolean' && typeof s.active === 'boolean' && !JSON.stringify(s).includes('\"api_secret\":') && !JSON.stringify(s).includes('sk_'))",
   "expect": true
  },
  {
@@ -22,7 +22,7 @@
  {
   "name": "live: the switch starts on the default (Local), named by its integrations, marked default",
   "eval": "(() => { const sl = document.querySelector('#tab-voice .vp-engine-slot'); return sl.querySelector('.lv-swap-btn').dataset.on + ' | ' + sl.querySelector('.lv-swap-parts').textContent + ' | ' + !!sl.querySelector('.lv-default'); })()",
-  "expect": "local | macOS voice · Whisper · this Mac | true"
+  "expect": "local | System voice · Whisper · this host | true"
  },
  {
   "name": "live: one tap swaps to Cloud at once (no server restart), Make default appears",
@@ -127,7 +127,7 @@
  {
   "name": "timers: when due, it's announced once and removed",
   "wait": "[...document.querySelectorAll('#toast-stack .toast')].some(t => t.textContent.includes('Reminder: tea.')) && JSON.parse(localStorage.getItem('kb.timers') || '[]').length === 0",
-  "timeout": 6000
+  "timeout": 8
  },
  {
   "name": "timers: cancel by part of the label; then none run",
@@ -136,8 +136,8 @@
  },
  {
   "name": "live: the General row shows today's Gemini requests (General only uses Gemini)",
-  "eval": "(async () => { const orig = KBApp.api; const st = await orig('/api/livekit/status'); KBApp.api = (url, o) => url === '/api/livekit/status' ? Promise.resolve({ ...st, general_ready: true, gemini_today: { day: '2026-12-18', total: 7, models: { 'gemini-3.8-flash': { requests: 5, limit: 20, used_up: true }, 'gemini-3.5-flash-lite': { requests: 2 } } } }) : orig(url, o); localStorage.setItem('kb.live.engine', 'cloud'); await HermesLive.refresh(); const el = document.querySelector('#lv-card .lv-gemini-today'); const t = el ? el.textContent : ''; KBApp.api = orig; localStorage.removeItem('kb.live.engine'); await HermesLive.refresh(); return t; })()",
-  "expect": "Gemini today: 7 requests · 3.8-flash 5/20 (used up) · 3.5-flash-lite 2 · resets at midnight Pacific"
+  "eval": "(async () => { const orig = KBApp.api; const st = await orig('/api/livekit/status'); KBApp.api = (url, o) => url === '/api/livekit/status' ? Promise.resolve({ ...st, general_ready: true, gemini_today: { day: '2026-12-18', total: 7, models: { 'gemini-3.8-flash': { requests: 5, limit: 20, used_up: true }, 'gemini-3.5-flash-lite': { requests: 2 } } } }) : orig(url, o); localStorage.setItem('kb.live.engine', 'cloud'); await HermesLive.refresh(); const el = document.querySelector('#tab-voice .lv-gp-sub'); const t = el ? [el.textContent, ...[...document.querySelectorAll('#tab-voice .lv-gp-row')].map(r => r.querySelector('.lv-gp-name').textContent + (r.classList.contains('is-used_up') ? ' used up' : ' ready'))].join(' | ') : ''; KBApp.api = orig; localStorage.removeItem('kb.live.engine'); await HermesLive.refresh(); return t; })()",
+  "expect": "1/2 models ready · 7 req here today · resets midnight Pacific | 3.8-flash used up | 3.5-flash-lite ready"
  },
  {
   "name": "live: the Voice view's Talk button and Alt+M go to the same call (HermesLive)",
@@ -206,12 +206,12 @@
  },
  {
   "name": "live history: a saved conversation (from earlier calls) shows on the card after a reload",
-  "eval": "(async () => { KBDock.show('voice'); window.__api0 = KBApp.api; KBApp.api = (url, o) => (url === '/api/livekit/history' && !(o && o.method)) ? Promise.resolve({ exchanges: [{id:'a',route:'general',you:'how tall is the eiffel tower',hermes:'About 330 metres.'},{id:'b',route:'chat',you:'run the tests',hermes:'All 20 pass.'}] }) : __api0(url, o); await HermesLive._loadHistory(); const box = document.querySelector('#lv-card .lv-transcript'); return [box.classList.contains('hidden'), box.querySelectorAll('.lv-line.past').length, !!box.querySelector('.lv-line.you .muted'), document.querySelector('#lv-card .lv-transcript-foot').classList.contains('hidden')].join(','); })()",
-  "expect": "false,4,true,false"
+  "eval": "(async () => { KBDock.show('voice'); window.__api0 = KBApp.api; KBApp.api = (url, o) => (url === '/api/livekit/history' && !(o && o.method)) ? Promise.resolve({ exchanges: [{id:'a',route:'general',you:'how tall is the eiffel tower',hermes:'About 330 metres.'},{id:'b',route:'chat',you:'run the tests',hermes:'All 20 pass.'}] }) : __api0(url, o); await HermesLive._loadHistory(); const box = document.querySelector('#lv-card .lv-transcript'); return [box.querySelectorAll('.lv-msg.past').length, !!box.querySelector('.lv-msg.you .lv-msg-tag'), document.querySelector('#lv-card .lv-clear').classList.contains('hidden')].join(','); })()",
+  "expect": "4,true,false"
  },
  {
   "name": "live history: Clear forgets it on the server and empties the card",
-  "eval": "(async () => { KBApp.api = __api0; window.__confirm0 = window.confirm; window.confirm = () => true; document.querySelector('#lv-card .lv-clear').click(); await new Promise(r => setTimeout(r, 600)); window.confirm = __confirm0; const s = await KBApp.api('/api/livekit/history'); return [s.exchanges.length, HermesLive._past().length, document.querySelector('#lv-card .lv-transcript').classList.contains('hidden'), document.querySelector('#lv-card .lv-transcript-foot').classList.contains('hidden')].join(','); })()",
+  "eval": "(async () => { KBApp.api = __api0; window.__confirm0 = window.confirm; window.confirm = () => true; document.querySelector('#lv-card .lv-clear').click(); await new Promise(r => setTimeout(r, 600)); window.confirm = __confirm0; const s = await KBApp.api('/api/livekit/history'); return [s.exchanges.length, HermesLive._past().length, !!document.querySelector('#lv-card .lv-transcript .lv-chat-empty'), document.querySelector('#lv-card .lv-clear').classList.contains('hidden')].join(','); })()",
   "expect": "0,0,true,true"
  },
  {

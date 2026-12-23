@@ -6,6 +6,7 @@ user's real git staging index. Restoring a checkpoint safely reverts modified
 tracked files back to the exact pre-turn tree snapshot.
 """
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -28,9 +29,29 @@ def is_git_repo(workspace_path: str) -> bool:
     return r.returncode == 0 and r.stdout.strip() == "true"
 
 
+def _copy_index(workspace_path: str, dest: str) -> bool:
+    r = _run_git(workspace_path, "rev-parse", "--git-path", "index")
+    src = os.path.join(workspace_path, r.stdout.strip())  # an absolute path wins the join
+    if r.returncode != 0 or not os.path.isfile(src):
+        return False
+    try:
+        shutil.copyfile(src, dest)
+        return True
+    except OSError:
+        return False
+
+
 def create_checkpoint(workspace_path: str) -> dict | None:
     """Capture the exact tracked+untracked working-tree state as a git tree SHA
-    without touching the repository's real index or stash."""
+    without touching the repository's real index or stash. None if there is nothing to capture
+    or git is too slow: a busy disk costs the turn its rewind point, never the turn itself."""
+    try:
+        return _snapshot(workspace_path)
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def _snapshot(workspace_path: str) -> dict | None:
     if not is_git_repo(workspace_path):
         return None
     head_r = _run_git(workspace_path, "rev-parse", "HEAD")
@@ -38,15 +59,14 @@ def create_checkpoint(workspace_path: str) -> dict | None:
 
     fd, tmp_idx = tempfile.mkstemp(prefix="kb-ckpt-idx-")
     os.close(fd)
-    try:
-        os.unlink(tmp_idx)  # git read-tree creates a fresh index file cleanly
-    except OSError:
-        pass
-
     env = dict(os.environ, GIT_INDEX_FILE=tmp_idx)
     try:
-        if head_sha:
-            _run_git(workspace_path, "read-tree", head_sha, env=env)
+        # Start from a copy of the real index: it remembers each file's size and time, so `add -A`
+        # reads only what changed. From an empty index it would re-read every file on every turn.
+        if not _copy_index(workspace_path, tmp_idx):
+            os.unlink(tmp_idx)  # git read-tree creates a fresh index file cleanly
+            if head_sha:
+                _run_git(workspace_path, "read-tree", head_sha, env=env)
         add_r = _run_git(workspace_path, "add", "-A", env=env)
         if add_r.returncode != 0:
             return None

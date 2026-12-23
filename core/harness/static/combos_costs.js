@@ -198,7 +198,11 @@
     if (seen && seen !== last && window.KBApp && window.KBApp.toast) window.KBApp.toast("Some models need a look: Settings > Routing Combos.", "warn", 6000);
   }
 
+  // Nothing loads on the login page: init() runs before sign-in, and every call would be a 401.
+  const signedIn = () => !!(window.KBApp && window.KBApp.signedIn && window.KBApp.signedIn());
+
   async function loadCombos() {
+    if (!signedIn()) return;
     checkModels();
     const list = document.getElementById("kb-combos-list");
     if (!list) return;
@@ -413,6 +417,7 @@
   }
 
   async function loadCosts() {
+    if (!signedIn()) return;
     try {
       costData = await api("/api/costs?days=30");
       renderCosts();
@@ -427,6 +432,7 @@
     ensureStyles();
     mountCombosCard();
     mountCostsCard();
+    document.addEventListener("kb:signed-in", () => { loadCombos(); loadCosts(); });
     // Refresh cards whenever the user clicks Settings or opens the Model/Quota drawer (e.g. after login).
     document.addEventListener("click", (ev) => {
       const btn = ev.target && ev.target.closest ? ev.target.closest('[data-view="settings"], #model-pill, #settings-refresh-quota-btn') : null;

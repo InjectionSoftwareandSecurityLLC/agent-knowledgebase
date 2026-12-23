@@ -21,6 +21,8 @@ Step file: a JSON list. Each step is an object with one action key plus optional
   {"reload": true}                               reload and wait for boot again
   {"screenshot": "name.png"}                     written to --out (skipped without it)
   {"only": "phone" | "desktop", ...}             run this step on one form factor only
+  {"page_errors": {"status of 428": 2}}          errors the steps cause on purpose: exactly this many
+                                                 containing the text; any other error still fails
 JS runs in the page with `await` allowed (it's wrapped in an async function body that
 returns the expression).
 """
@@ -178,6 +180,7 @@ async def run_form(form: str, steps: list, base: str, password: str, chrome: str
                              "--mute-audio", "--hide-scrollbars", "--autoplay-policy=no-user-gesture-required", "about:blank"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     passed = failed = 0
+    deliberate: dict[str, int] = {}
     try:
         wait_http(f"http://127.0.0.1:{port}/json/version", 20)
         targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list").read())
@@ -202,6 +205,8 @@ async def run_form(form: str, steps: list, base: str, password: str, chrome: str
                 await cdp.wait_js(BOOTED_JS, 30)
 
             await login_and_boot()
+            if form == "phone":  # a real user has touched the screen; until then the app may move to Voice
+                await cdp.js("document.dispatchEvent(new Event('pointerdown')), true")
             print(f"[{form}] booted {metrics['width']}x{metrics['height']}")
             for n, step in enumerate(steps, 1):
                 if step.get("only") and step["only"] != form:
@@ -224,6 +229,8 @@ async def run_form(form: str, steps: list, base: str, password: str, chrome: str
                         sel, txt = json.dumps(step["type"]), json.dumps(step.get("text", ""))
                         if not await cdp.js(f"(el => el ? (el.value = {txt}, el.dispatchEvent(new Event('input', {{bubbles: true}})), true) : false)(document.querySelector({sel}))"):
                             raise RuntimeError("selector not found")
+                    elif "page_errors" in step:
+                        deliberate.update(step["page_errors"])
                     elif "sleep" in step:
                         await asyncio.sleep(float(step["sleep"]))
                     elif "reload" in step:
@@ -245,10 +252,17 @@ async def run_form(form: str, steps: list, base: str, password: str, chrome: str
                     failed += 1
                     print(f"  FAIL {n:>2} {label}: {exc}")
             await asyncio.sleep(0.3)  # let late errors arrive
-            if cdp.errors:
-                failed += len(cdp.errors)
-                for e in cdp.errors:
-                    print(f"  PAGE ERROR {e[:300]}")
+            errors = list(cdp.errors)
+            for text, count in deliberate.items():
+                hits = [e for e in errors if text in e]
+                if len(hits) == count:
+                    errors = [e for e in errors if e not in hits]
+                else:
+                    failed += 1
+                    print(f"  FAIL    expected {count} page errors with {text!r}, got {len(hits)}")
+            failed += len(errors)
+            for e in errors:
+                print(f"  PAGE ERROR {e[:300]}")
             cdp.reader.cancel()
     finally:
         proc.terminate()

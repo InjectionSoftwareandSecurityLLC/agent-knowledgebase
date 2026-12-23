@@ -38,6 +38,11 @@
   "expect": true
  },
  {
+  "name": "chat: the KB check adds its line to the reply afterwards, and only once",
+  "wait": "(() => { const m = [...document.querySelectorAll('#chat-messages .msg.assistant')].pop(); return m.querySelectorAll('.msg-gate').length === 1; })()",
+  "timeout": 45
+ },
+ {
   "screenshot": "c01_chat.png"
  },
  {

@@ -361,6 +361,8 @@
   // Small public surface for sibling modules (voice.js).
   window.KBApp = {
     csrf: () => state.csrf || "",
+    // False on the login page. Modules wait for the `kb:signed-in` event before calling the API.
+    signedIn: () => !!state.signedIn,
     toast: (...a) => showToast(...a),
     currentSessionId: () => state.currentSessionId,
     // Wake words for voice.js: the agent name and its aliases from Settings → Agent name & wake-word.
@@ -1174,6 +1176,8 @@
   // ------------------------------------------------------------------ Main App
 
   async function enterApp() {
+    state.signedIn = true;
+    document.dispatchEvent(new CustomEvent("kb:signed-in"));
     $("app-shell").classList.remove("hidden");
     wireNavigation();
     wireChatControls();
@@ -2245,6 +2249,14 @@
     scrollChatToBottom(true);
   }
 
+  function gateNoteHtml(gate) {
+    if (!gate) return "";
+    const detail = gate.ok
+      ? (gate.summary || "ok")
+      : ((gate.errors && gate.errors.length) ? gate.errors.join("; ") : (gate.summary || "check failed"));
+    return `<div class="alert msg-gate ${gate.ok ? "ok" : "err"}">KB auto-gate: ${gate.ok ? "PASS" : "ERRORS FOUND"} — ${escapeHtml(detail)}</div>`;
+  }
+
   function appendMessageEl(m, autoScroll = true) {
     const box = $("chat-messages");
     const empty = box.querySelector(".empty-state");
@@ -2253,6 +2265,7 @@
 
     const el = document.createElement("div");
     el.className = `msg ${m.role}`;
+    if (m.id != null) el.dataset.messageId = m.id;
     // Stored times are UTC; show the reader's local clock (full date on hover).
     const created = m.created_at ? new Date(m.created_at) : null;
     const tsOk = created && !isNaN(created);
@@ -2276,14 +2289,6 @@
     } else {
       const meta = m.meta || {};
       const activityHtml = renderActivityDrawer(meta.steps, meta.tools, meta.checklist, meta.usage, meta.duration_seconds, false, meta.narration);
-      const gateDetail = meta.gate
-        ? (meta.gate.ok
-          ? (meta.gate.summary || "ok")
-          : ((meta.gate.errors && meta.gate.errors.length) ? meta.gate.errors.join("; ") : (meta.gate.summary || "check failed")))
-        : "";
-      const gateHtml = meta.gate
-        ? `<div class="alert ${meta.gate.ok ? "ok" : "err"}">KB auto-gate: ${meta.gate.ok ? "PASS" : "ERRORS FOUND"} — ${escapeHtml(gateDetail)}</div>`
-        : "";
       const thinkHtml = meta.thinking
         ? `<details class="thinking"><summary>Thinking</summary><pre>${escapeHtml(meta.thinking)}</pre></details>`
         : "";
@@ -2301,7 +2306,7 @@
         </div>
         ${thinkHtml}${activityHtml}
         <div class="msg-md">${renderSafeMarkdown(m.content)}</div>
-        ${gateHtml}
+        ${gateNoteHtml(meta.gate)}
       `;
       el.querySelector('[data-act="retry"]').onclick = () => regenerateFromAssistant(m.id);
       el.querySelector('[data-act="fork"]').onclick = () => forkCurrentSession(m.id);
@@ -2744,9 +2749,12 @@
         state.liveBuf.text += `\n\n**Error:** ${ev.text || "unknown error"}`;
         renderInlineLive();
       } else if (ev.type === "gate_result") {
-        const g = ev.data || {};
-        state.liveBuf.status = g.ok ? "auto-gate PASS" : "auto-gate ERRORS";
-        renderInlineLive();
+        // The check finishes after the reply is on screen: add its line to that reply.
+        const el = document.querySelector(`#chat-messages .msg[data-message-id="${Number(ev.message_id)}"]`);
+        if (el && !el.querySelector(".msg-gate")) {
+          el.insertAdjacentHTML("beforeend", gateNoteHtml(ev.data || {}));
+          if (state.pinnedBottom) scrollChatToBottom();
+        }
       } else if (ev.type === "assistant_message") {
         removeInlineLiveEl();
         appendMessageEl(ev.message);
@@ -3155,10 +3163,11 @@
       try {
         // Spoken turns: the server adds the KB Assistant voice persona; the reply is read aloud on arrival.
         state.voiceReplyFor = isVoice ? state.currentSessionId : null;
-        await api(`/api/sessions/${state.currentSessionId}/prompt`, {
+        state.sending = api(`/api/sessions/${state.currentSessionId}/prompt`, {
           method: "POST",
           body: JSON.stringify({ prompt: text, force: wasRunning, voice: isVoice }),
         });
+        await state.sending;
       } catch (ex) {
         if (isVoice && window.HermesVoice) window.HermesVoice.setThinking(false);
         state.voiceReplyFor = null;
@@ -3172,16 +3181,19 @@
     if (queueBtnEl) {
       queueBtnEl.onclick = async () => {
         const text = ta.value.trim();
-        if (!text || !state.currentSessionId) return;
+        const sid = state.currentSessionId;
+        if (!text || !sid) return;
         ta.value = "";
         autoResizeComposer();
         updateSendButtonState();
         try {
-          const res = await api(`/api/sessions/${state.currentSessionId}/prompt`, {
+          // The message ahead may still be on its way; this one must not overtake it.
+          await Promise.resolve(state.sending).catch(() => {});
+          const res = await api(`/api/sessions/${sid}/prompt`, {
             method: "POST",
             body: JSON.stringify({ prompt: text, queue: true, force: false, voice: false }),
           });
-          if (res && Array.isArray(res.queue)) renderQueueTray(res.queue);
+          if (res && Array.isArray(res.queue)) { if (sid === state.currentSessionId) renderQueueTray(res.queue); }
           else showToast("Message queued. It runs when this turn finishes.", "ok", 2500);  // the tray shows it otherwise
         } catch (ex) {
           ta.value = text;

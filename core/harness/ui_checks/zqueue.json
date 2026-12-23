@@ -1,7 +1,7 @@
 [
  {
-  "name": "queue: open Chat and start a long turn",
-  "eval": "(KBDock.applyPreset('Chat'), KBDock.show('chat'), window.KBMobileNav?.setChatOpen?.(true), (() => { const t = document.getElementById('chat-input'); t.value = 'SLOW-OPS queue layout'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })())"
+  "name": "queue: open Chat and start a long turn whose request is slow to arrive",
+  "eval": "((() => { const real = window.fetch; window.fetch = (u, o) => { if (!/\\/prompt$/.test(String(u))) return real(u, o); window.fetch = real; return new Promise(r => setTimeout(r, 1500)).then(() => real(u, o)); }; })(), KBDock.applyPreset('Chat'), KBDock.show('chat'), window.KBMobileNav?.setChatOpen?.(true), (() => { const t = document.getElementById('chat-input'); t.value = 'SLOW-OPS queue layout'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })())"
  },
  {
   "name": "queue: the + Queue button appears while the turn runs",
