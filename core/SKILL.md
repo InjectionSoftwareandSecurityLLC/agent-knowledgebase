@@ -1,14 +1,12 @@
 ---
 name: knowledgebase
 description: >
-  Look after the maintainer's agent knowledgebase (skills + wiki): run a grill session,
-  set up or repair the install, add a domain, write a skill or wiki article,
-  review drafts, or export/share part of it. Use when the user mentions the
-  knowledgebase, grilling, drafts, sharing, or when a task is uncertain enough
-  to need an interview first. Also for work in any domain: teaching the maintainer
-  a subject over time, mapping a big unclear project, writing a questionnaire
-  for someone else, planning a recurring routine, writing AGENTS.md or
-  CLAUDE.md files, or handing work to another agent or person.
+  Look after the maintainer's knowledgebase (skills + wiki): grill sessions,
+  setup or repair, new domains, skills, wiki articles, draft reviews, sharing.
+  Use when the user mentions any of these, or a task is uncertain enough to
+  need an interview first. Also for any domain: teaching over time, mapping a
+  big unclear project, questionnaires for others, recurring routines,
+  AGENTS.md/CLAUDE.md files, or handing work to another agent or person.
 sensitivity: public
 ---
 
