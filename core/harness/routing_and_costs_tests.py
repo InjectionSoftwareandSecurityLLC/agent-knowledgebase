@@ -55,7 +55,7 @@ def _mock_detected_and_quotas():
             "available": True,
             "models": [
                 {"id": "claude-fable-5-2", "label": "Claude Fable 5.2", "billing": "usage_credits"},
-                {"id": "sonnet", "label": "Claude Sonnet 5.5"},
+                {"id": "sonnet", "label": "Claude Sonnet 5.6"},
                 {"id": "haiku", "label": "Claude Haiku 5.5"},
             ],
         },
@@ -298,6 +298,9 @@ class NewModelRoutingTests(unittest.TestCase):
             "claude-opus-5-6-high", "claude-sonnet-5-6-high", "claude-opus-5-5-high",
             "claude-sonnet-5-5-high", "claude-haiku-5-5-high")]
         self.assertEqual(scores, sorted(scores, reverse=True))
+        # The bare aliases mean what the current Claude CLI resolves them to.
+        self.assertEqual(parsed("claude", "opus")["family"], "claude-opus-5.6")
+        self.assertEqual(parsed("claude", "sonnet")["family"], "claude-sonnet-5.6")
 
     def test_default_chains_come_from_models_json(self):
         path = KB_ROOT / "core" / "harness" / "models.json"

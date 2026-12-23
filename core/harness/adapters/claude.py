@@ -88,7 +88,7 @@ def _turn_usage(result: dict, baseline: dict | None) -> dict:
 def _alias_env() -> dict[str, str]:
     """Pin the CLI's `opus`/`sonnet`/`haiku` aliases (used by subagents) to the newest listed model.
 
-    The aliases can lag a release: 2.1.346 still maps opus and sonnet to 5.5 with 5.6 available.
+    The aliases can lag a release: 2.1.346 mapped opus and sonnet to 5.5 with 5.6 out (2.1.357 maps both to 5.6).
     The catalog lists each family newest first. A value the user already set wins.
     """
     out: dict[str, str] = {}

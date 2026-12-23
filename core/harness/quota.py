@@ -84,21 +84,21 @@ EFFORT_RE = re.compile(r"^(?P<base>.+?)[-:](?P<effort>low|medium|high|xhigh|max)
 #   FC = FrontierCode 2.0 Main, from Anthropic's 5.6 launch page (vendor-reported)
 # Rows with no figures are older or unmeasured models, placed below their successors.
 # Unlisted models score 50/"fast", so a new release must be added here to be auto-picked.
-# The bare aliases `opus`/`sonnet` are what the Claude CLI resolves them to (5.5 in 2.1.346).
+# The bare aliases `opus`/`sonnet` are what the Claude CLI resolves them to (5.6 since 2.1.357; 2.1.346 used 5.5).
 FAMILIES: list[tuple[str, str, str, int, str, str]] = [
-    ("claude-opus-5.6", r"^(claude-)?opus-5-6$", "Claude Opus 5.6", 100, "flagship", "anthropic"),  # TB 67.2 AA 65 FC 57.6
+    ("claude-opus-5.6", r"^(claude-)?opus(-5-6)?$", "Claude Opus 5.6", 100, "flagship", "anthropic"),  # TB 67.2 AA 65 FC 57.6
     ("claude-fable-5.2", r"^(claude-)?fable-5-2$", "Claude Fable 5.2", 98, "flagship", "anthropic"),  # TB 66.2 AA 62 FC 50.2
     ("claude-mythos-5.2", r"^(claude-)?mythos-5-2$", "Claude Mythos 5.2", 97, "flagship", "anthropic"),
     ("gpt-6.3-astra", r"^gpt-6\.3-astra$", "GPT-6.3 Astra", 97, "flagship", "openai"),  # TB 71.7 AA 61 FC 44.1
-    ("claude-sonnet-5.6", r"^(claude-)?sonnet-5-6$", "Claude Sonnet 5.6", 94, "strong", "anthropic"),  # TB 62.6 AA 59 FC 52.1
+    ("claude-sonnet-5.6", r"^(claude-)?sonnet(-5-6)?$", "Claude Sonnet 5.6", 94, "strong", "anthropic"),  # TB 62.6 AA 59 FC 52.1
     ("gemini-4-neon", r"^gemini-4-neon$", "Gemini 4 Neon", 93, "flagship", "google"),  # TB 63.6 AA 59 FC 46.2
     ("gpt-6.2-astra", r"^gpt-6\.2-astra$", "GPT-6.2 Astra", 92, "flagship", "openai"),  # TB 65.7
-    ("claude-opus-5.5", r"^(claude-)?opus(-5-5)?$", "Claude Opus 5.5", 91, "flagship", "anthropic"),  # TB 62.1 AA 55 FC 47.3
+    ("claude-opus-5.5", r"^(claude-)?opus-5-5$", "Claude Opus 5.5", 91, "flagship", "anthropic"),  # TB 62.1 AA 55 FC 47.3
     ("gemini-pro-orchestrator-neon", r"^gemini-pro-orchestrator-neon$", "Orchestrator (Neon)", 90, "flagship", "google"),
     ("claude-fable-5.1", r"^(claude-)?fable-5-1$", "Claude Fable 5.1", 90, "flagship", "anthropic"),
     ("claude-mythos-5.1", r"^(claude-)?mythos-5-1$", "Claude Mythos 5.1", 89, "flagship", "anthropic"),
     ("gemini-4-carbon", r"^gemini-4-carbon$", "Gemini 4 Carbon", 89, "flagship", "google"),  # TB 64.1 AA 55
-    ("claude-sonnet-5.5", r"^(claude-)?sonnet(-5-5)?$", "Claude Sonnet 5.5", 88, "strong", "anthropic"),  # TB 63.6 AA 52 FC 42.2
+    ("claude-sonnet-5.5", r"^(claude-)?sonnet-5-5$", "Claude Sonnet 5.5", 88, "strong", "anthropic"),  # TB 63.6 AA 52 FC 42.2
     ("claude-fable-5", r"^(claude-)?fable-5$", "Claude Fable 5", 88, "flagship", "anthropic"),
     ("gemini-pro-orchestrator", r"^gemini-pro-orchestrator$", "Orchestrator (Carbon)", 87, "strong", "google"),
     ("gpt-6.2-sol", r"^gpt-6\.2-sol$", "GPT-6.2 Sol", 87, "strong", "openai"),  # TB 58.1 AA 54 FC 43.8

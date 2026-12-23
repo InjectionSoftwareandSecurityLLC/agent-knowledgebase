@@ -130,7 +130,7 @@ def _match_candidates(entry: dict[str, Any], options: list[dict[str, Any]]) -> l
     if short_matches:
         return short_matches
 
-    # Match model family or prefix (e.g. "sonnet" -> "claude-sonnet-5.5", "colab-deepseek" -> model containing it)
+    # Match model family or prefix (e.g. "sonnet" -> "claude-sonnet-5.6", "colab-deepseek" -> model containing it)
     family_or_sub = [
         o for o in same_adapter
         if target in str(o.get("family") or "").lower()

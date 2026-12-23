@@ -87,7 +87,7 @@ The routing chains live in `default_combos` in [models.json](../../harness/model
 - **Opus 5.6** leads the lineup: 57.6 on FrontierCode 2.0 against 47.3 for Opus 5.5 ([Anthropic](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6), the vendor's own numbers).
 - **Sonnet 5.6 against Opus 5.5:** ahead on FrontierCode (52.1 to 47.3), level on the independent [Terminal-Bench 4.1 run](https://www.vals.ai/benchmarks/terminal-bench-4-1) (62.6 to 62.1) at about a seventh of the cost, and behind on ProgramBench (80.5 to 91.2, [llm-stats](https://llm-stats.com/blog/research/claude-opus-5-6-sonnet-5-6-launch)). So give coding subagents Sonnet 5.6. The `code` chain for a main chat starts with Opus 5.6 at medium effort, then Sonnet 5.6 at high.
 - **GPT-6.3 Astra** tops that independent Terminal-Bench run (71.7 to Opus 5.6's 67.2), so it sits high in the `code` chain.
-- **Claude Code's `opus` and `sonnet` aliases can lag a release** (2.1.346 still maps both to 5.5). Harness chats pin them to the newest listed model. In a plain terminal, set `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL`, or name the full id.
+- **Claude Code's `opus` and `sonnet` aliases can lag a release:** 2.1.346 mapped both to 5.5 after 5.6 shipped; 2.1.357 maps both to 5.6 (checked 2026-12-23), so keep the CLI updated rather than pinning. Harness chats pin them to the newest listed model anyway.
 
 ### Model tiers across harnesses
 
