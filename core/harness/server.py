@@ -19,6 +19,7 @@ import getpass
 import hmac
 import json
 import os
+import logging
 import platform
 import re
 import secrets
@@ -1390,6 +1391,25 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
                 pass
             await asyncio.sleep(6 * 3600)
 
+    async def _chat_import_loop():
+        """Every chat ends up in harness.db: bring in the ones held outside the harness (Claude Code,
+        OpenCode and the rest in a terminal, and any voice exchange a failed sync left behind).
+        `maintenance.import_chats` turns it on or off (chat_import.runs_by_itself)."""
+        from .chat_import import import_all_sessions, runs_by_itself
+        await asyncio.sleep(120)
+        while True:
+            try:
+                if runs_by_itself(cfg.config_dir, cfg.data.get("maintenance") or {}) and not disk_api.halted():
+                    # Only what changed since the last pass, so a chat deleted here for good stays deleted.
+                    since, started = float(cfg.data["maintenance"].get("last_chat_import") or 0), time.time()
+                    await asyncio.to_thread(
+                        lambda: import_all_sessions(store, since=since, skip_ids=store.harness_run_ids(), skip_scratch=True))
+                    cfg.data["maintenance"]["last_chat_import"] = round(started - 60)
+                    cfg.save()
+            except Exception:
+                logging.getLogger("kb_harness").exception("chat import failed; trying again later")
+            await asyncio.sleep(15 * 60)
+
     async def _auto_resume_loop():
         """Background watcher (zero LLM tokens): checks SQLite resume_queue every 30s
         and automatically resumes quota-paused sessions once their reset window passes."""
@@ -1487,6 +1507,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
     async def lifespan(_app: FastAPI):
         bg_health = asyncio.create_task(_weekly_health_loop())
         bg_resume = asyncio.create_task(_auto_resume_loop())
+        bg_import = asyncio.create_task(_chat_import_loop())
         bg_recover = asyncio.create_task(_limit_recovery_loop())
         bg_theme = asyncio.create_task(hub.theme_inbox_loop())
         bg_disk = asyncio.create_task(disk.loop())
@@ -1502,6 +1523,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             await live.shutdown()
             bg_health.cancel()
             bg_resume.cancel()
+            bg_import.cancel()
             bg_recover.cancel()
             bg_theme.cancel()
             bg_disk.cancel()

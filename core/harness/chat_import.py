@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sqlite3
+import tempfile
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -90,9 +91,17 @@ def _workspace_from_cwd(cwd: str) -> str:
     return "external"
 
 
+def _is_scratch(cwd: str) -> bool:
+    if not cwd:
+        return False
+    here = os.path.realpath(cwd)
+    return any(here == t or here.startswith(t + os.sep)
+               for t in {os.path.realpath(p) for p in (tempfile.gettempdir(), "/tmp", "/var/folders")})
+
+
 # ---- 1. Claude Code (~/.claude/projects/**/*.jsonl) ----
 
-def iter_claude_sessions(root: Path, *, include_subagents: bool = True) -> Iterator[dict[str, Any]]:
+def iter_claude_sessions(root: Path, *, include_subagents: bool = True, since: float = 0) -> Iterator[dict[str, Any]]:
     if not root.is_dir():
         return
     for path in sorted(root.rglob("*.jsonl")):
@@ -106,6 +115,8 @@ def iter_claude_sessions(root: Path, *, include_subagents: bool = True) -> Itera
         first_ts = ""
         last_ts = ""
         mtime = path.stat().st_mtime
+        if mtime < since:
+            continue
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as fh:
                 for ln in fh:
@@ -156,6 +167,7 @@ def iter_claude_sessions(root: Path, *, include_subagents: bool = True) -> Itera
             "adapter": "claude",
             "model": model,
             "workspace_id": _workspace_from_cwd(cwd),
+            "cwd": cwd,
             "created_at": first_ts or _ts_from_any(None, mtime),
             "updated_at": last_ts or _ts_from_any(None, mtime),
             "messages": messages,
@@ -164,7 +176,7 @@ def iter_claude_sessions(root: Path, *, include_subagents: bool = True) -> Itera
 
 # ---- 2. OpenCode (~/.local/share/opencode/opencode.db) ----
 
-def iter_opencode_sessions(db_path: Path) -> Iterator[dict[str, Any]]:
+def iter_opencode_sessions(db_path: Path, *, since: float = 0) -> Iterator[dict[str, Any]]:
     if not db_path.is_file():
         return
     try:
@@ -183,6 +195,8 @@ def iter_opencode_sessions(db_path: Path) -> Iterator[dict[str, Any]]:
         ).fetchall()
         for s in sess_rows:
             sid = s["id"]
+            if (s["time_updated"] or s["time_created"] or 0) < since * 1000:
+                continue
             msg_rows = conn.execute(
                 "SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created ASC, id ASC",
                 (sid,),
@@ -236,6 +250,7 @@ def iter_opencode_sessions(db_path: Path) -> Iterator[dict[str, Any]]:
                 "adapter": "opencode",
                 "model": model,
                 "workspace_id": _workspace_from_cwd(str(s["directory"] or "")),
+                "cwd": str(s["directory"] or ""),
                 "created_at": _ts_from_any(s["time_created"]),
                 "updated_at": _ts_from_any(s["time_updated"] or s["time_created"]),
                 "messages": messages,
@@ -246,12 +261,14 @@ def iter_opencode_sessions(db_path: Path) -> Iterator[dict[str, Any]]:
 
 # ---- 3 & 4. Antigravity Desktop & CLI (transcript.jsonl) ----
 
-def iter_agy_sessions(brain_root: Path, *, source: str = "agy") -> Iterator[dict[str, Any]]:
+def iter_agy_sessions(brain_root: Path, *, source: str = "agy", since: float = 0) -> Iterator[dict[str, Any]]:
     if not brain_root.is_dir():
         return
     for tx in sorted(brain_root.glob("*/.system_generated/logs/transcript.jsonl")):
         cid = tx.parents[2].name
         mtime = tx.stat().st_mtime
+        if mtime < since:
+            continue
         messages: list[dict[str, Any]] = []
         model = ""
         first_ts = ""
@@ -308,12 +325,14 @@ def iter_agy_sessions(brain_root: Path, *, source: str = "agy") -> Iterator[dict
 
 # ---- 5. Gemini CLI (~/.gemini/tmp/**/chats/*.json) ----
 
-def iter_gemini_cli_sessions(tmp_root: Path) -> Iterator[dict[str, Any]]:
+def iter_gemini_cli_sessions(tmp_root: Path, *, since: float = 0) -> Iterator[dict[str, Any]]:
     if not tmp_root.is_dir():
         return
     files = sorted(list(tmp_root.rglob("chats/*.json")) + list(tmp_root.rglob("chats/*.jsonl")))
     for path in files:
         mtime = path.stat().st_mtime
+        if mtime < since:
+            continue
         messages: list[dict[str, Any]] = []
         model = ""
         first_ts = ""
@@ -385,11 +404,13 @@ def iter_gemini_cli_sessions(tmp_root: Path) -> Iterator[dict[str, Any]]:
 
 # ---- 6. Pi (~/.pi/agent/sessions/**/*.jsonl) ----
 
-def iter_pi_sessions(pi_root: Path) -> Iterator[dict[str, Any]]:
+def iter_pi_sessions(pi_root: Path, *, since: float = 0) -> Iterator[dict[str, Any]]:
     if not pi_root.is_dir():
         return
     for path in sorted(pi_root.rglob("*.jsonl")):
         mtime = path.stat().st_mtime
+        if mtime < since:
+            continue
         messages: list[dict[str, Any]] = []
         model = ""
         cwd = ""
@@ -449,6 +470,7 @@ def iter_pi_sessions(pi_root: Path) -> Iterator[dict[str, Any]]:
             "adapter": "pi",
             "model": model,
             "workspace_id": _workspace_from_cwd(cwd),
+            "cwd": cwd,
             "created_at": first_ts or _ts_from_any(None, mtime),
             "updated_at": last_ts or _ts_from_any(None, mtime),
             "messages": messages,
@@ -530,6 +552,16 @@ def default_source_paths(home: Path | None = None) -> dict[str, Path]:
     }
 
 
+def runs_by_itself(config_dir: Path, maintenance: dict[str, Any]) -> bool:
+    """Whether the server imports chats in the background: as `import_chats` says, and when it isn't
+    set, only in the default settings folder. A test server on a throwaway folder would otherwise
+    copy the user's real chats into it."""
+    choice = maintenance.get("import_chats")
+    if choice is not None:
+        return bool(choice)
+    return Path(config_dir).resolve() == (Path.home() / ".config" / "kb-harness").resolve()
+
+
 def import_all_sessions(
     store: Any,
     *,
@@ -537,8 +569,16 @@ def import_all_sessions(
     include_subagents: bool = True,
     dry_run: bool = False,
     source_paths: dict[str, Path] | None = None,
+    since: float = 0,
+    skip_ids: set[str] | None = None,
+    skip_scratch: bool = False,
 ) -> dict[str, Any]:
-    """Import historical sessions from selected external CLI stores into `store`."""
+    """Import historical sessions from selected external CLI stores into `store`.
+
+    The harness's own background import (server.py) passes `since` (only chats changed after that
+    time, epoch seconds), `skip_ids` (CLI sessions the harness ran, already stored as its chats) and
+    `skip_scratch` (chats started in a temporary folder, such as test runs).
+    """
     paths = default_source_paths()
     if source_paths:
         paths.update(source_paths)
@@ -550,23 +590,27 @@ def import_all_sessions(
     for src in selected:
         src_stats = {"sessions_found": 0, "inserted": 0, "updated": 0, "unchanged": 0, "messages": 0}
         if src == "claude":
-            it = iter_claude_sessions(paths["claude"], include_subagents=include_subagents)
+            it = iter_claude_sessions(paths["claude"], include_subagents=include_subagents, since=since)
         elif src == "opencode":
-            it = iter_opencode_sessions(paths["opencode"])
+            it = iter_opencode_sessions(paths["opencode"], since=since)
         elif src == "agy":
-            it = iter_agy_sessions(paths["agy"], source="agy")
+            it = iter_agy_sessions(paths["agy"], source="agy", since=since)
         elif src == "agy-cli":
-            it = iter_agy_sessions(paths["agy-cli"], source="agy-cli")
+            it = iter_agy_sessions(paths["agy-cli"], source="agy-cli", since=since)
         elif src == "gemini":
-            it = iter_gemini_cli_sessions(paths["gemini"])
+            it = iter_gemini_cli_sessions(paths["gemini"], since=since)
         elif src == "pi":
-            it = iter_pi_sessions(paths["pi"])
+            it = iter_pi_sessions(paths["pi"], since=since)
         elif src == "voice":
             it = iter_voice_sessions(paths["voice"])
         else:
             continue
 
         for sess in it:
+            if skip_ids and Path(sess["external_id"]).name in skip_ids:
+                continue
+            if skip_scratch and _is_scratch(str(sess.get("cwd") or "")):
+                continue
             src_stats["sessions_found"] += 1
             if dry_run:
                 src_stats["messages"] += len(sess["messages"])

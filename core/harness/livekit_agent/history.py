@@ -7,8 +7,11 @@ general, chat or command); the next call hands the recent ones back to Gemini, a
 them (GET /api/livekit/history). "Forget our conversation" or the card's Clear empties it.
 
 One small private file next to livekit.json (0600, in the harness's 0700 config folder), written
-under a lock by every worker process. Kept to the last MAX_EXCHANGES exchanges; nothing else
-stores transcript text (the call logs never do).
+under a lock by every worker process. It is the working copy, kept to the last MAX_EXCHANGES
+exchanges. The lasting record is harness.db: after each General or Command turn the harness adds
+the new exchanges there (live_api._sync_voice_to_store) and never removes the older ones, so
+emptying this file starts a fresh conversation but keeps the record. The call logs never hold
+transcript text.
 """
 try:
     import fcntl
@@ -23,7 +26,8 @@ from .config import CONFIG_PATH
 
 MAX_EXCHANGES = 50      # kept on disk (and shown on the card)
 CONTEXT_EXCHANGES = 12  # handed to Gemini at the start of a call
-MAX_TEXT = 2000         # per side of an exchange
+MAX_TEXT = 20000        # per side of an exchange
+CONTEXT_TEXT = 2000     # per side, when handed to Gemini
 ROUTES = ("general", "chat", "command")
 
 
@@ -92,7 +96,7 @@ def context(exclude_ids=()) -> list[tuple[str, str]]:
     skip = set(exclude_ids)
     out: list[tuple[str, str]] = []
     for x in [x for x in load() if x.get("route") != "command" and x.get("id") not in skip][-CONTEXT_EXCHANGES:]:
-        out.append(("user", str(x.get("you") or "")))
+        out.append(("user", str(x.get("you") or "")[:CONTEXT_TEXT]))
         if x.get("hermes"):
-            out.append(("assistant", str(x.get("hermes"))))
+            out.append(("assistant", str(x.get("hermes"))[:CONTEXT_TEXT]))
     return out

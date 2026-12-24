@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -19,7 +20,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from core.harness.capabilities import verify_parity
-from core.harness.chat_import import import_all_sessions
+from core.harness.chat_import import import_all_sessions, runs_by_itself
 from core.harness.compaction import (
     build_continuity_context,
     should_auto_compact,
@@ -322,6 +323,106 @@ class RecallAndImportTests(unittest.TestCase):
             self.assertEqual(len(store.search_messages("Pi package")), 1)
             self.assertEqual(len(store.search_messages("Tailscale port")), 1)
             self.assertEqual(len(store.search_messages("already in native chat")), 0)
+
+    def test_voice_record_outlives_the_trimmed_history(self):
+        """Each sync used to replace the stored voice chat with the last 50 exchanges, so older ones
+        were lost. The database keeps every exchange, in order, whatever the file drops."""
+        from core.harness.livekit_agent import history
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            store = SessionStore(root / "harness.db")
+            voice = root / "voice_history.json"
+            none = root / "none"
+            paths = {k: none for k in ("claude", "opencode", "agy", "agy-cli", "gemini", "pi")} | {"voice": voice}
+
+            def sync():
+                return import_all_sessions(store, sources=["voice"], source_paths=paths)["by_source"]["voice"]
+
+            os.environ["KB_VOICE_HISTORY"] = str(voice)
+            try:
+                long_idea = "Idea one: a heads-up display. " + "detail " * 1000
+                history.record("t0", long_idea, "Cataloged.", "general")
+                sync()
+                for n in range(1, history.MAX_EXCHANGES + 31):
+                    history.record(f"t{n}", f"question {n}", "", "general")
+                    sync()  # the answer can arrive after the first sync
+                    history.record(f"t{n}", f"question {n}", f"answer {n}", "general")
+                    sync()
+                self.assertEqual(len(history.load()), history.MAX_EXCHANGES)
+                self.assertEqual(sync()["unchanged"], 1)
+                sid = store.list_sessions(include_imported=True)[0]["id"]
+                want = [long_idea.strip(), "Cataloged."]
+                for n in range(1, history.MAX_EXCHANGES + 31):
+                    want += [f"question {n}", f"answer {n}"]
+                self.assertEqual([m["content"] for m in store.list_messages(sid)], want)
+                self.assertEqual(len(store.search_messages("heads-up display")), 1)
+
+                # An answer that goes on is updated in place, in the search index too.
+                history.record("t80", "question 80", "answer 80 with zebra", "general")
+                self.assertEqual(sync()["updated"], 1)
+                self.assertEqual(store.list_messages(sid)[-1]["content"], "answer 80 with zebra")
+                self.assertEqual(len(store.search_messages("zebra")), 1)
+
+                # Starting fresh empties the working copy, not the record.
+                history.clear()
+                history.record("new", "hello again", "hi", "general")
+                sync()
+                self.assertEqual([m["content"] for m in store.list_messages(sid)][-3:], ["answer 80 with zebra", "hello again", "hi"])
+                self.assertEqual(len(store.list_messages(sid)), len(want) + 2)
+                self.assertLessEqual(max(len(t) for _r, t in history.context()), history.CONTEXT_TEXT)
+            finally:
+                os.environ.pop("KB_VOICE_HISTORY", None)
+
+    def test_reimport_adds_and_never_deletes(self):
+        with tempfile.TemporaryDirectory() as td:
+            store = SessionStore(Path(td) / "harness.db")
+
+            def put(*msgs, updated="2026-12-24T00:00:00Z"):
+                return store.upsert_imported_session(
+                    source="claude", external_id="p/s", title="T", adapter="claude", model="m", workspace_id="kb",
+                    created_at="2026-12-23T00:00:00Z", updated_at=updated,
+                    messages=[{"role": r, "content": c, "created_at": t} for r, c, t in msgs])
+
+            a, b = ("user", "yes", "1"), ("assistant", "Working", "2")
+            first = put(a, b, ("user", "yes", "3"))
+            self.assertEqual((first["action"], first["messages"]), ("inserted", 3))  # the same words twice are two messages
+            self.assertEqual(put(a, b, ("user", "yes", "3"))["action"], "unchanged")
+            grown = put(a, ("assistant", "Working on it, done.", "2"), ("user", "yes", "3"), ("assistant", "Bye", "4"))
+            self.assertEqual((grown["action"], grown["messages"]), ("updated", 4))
+            put(("assistant", "Bye", "4"))  # the source lost its older messages
+            self.assertEqual([m["content"] for m in store.list_messages(first["session_id"])],
+                             ["yes", "Working on it, done.", "yes", "Bye"])
+
+    def test_background_import_reads_only_what_it_should(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            store = SessionStore(root / "harness.db")
+            proj = root / "claude/proj"
+            proj.mkdir(parents=True)
+
+            def chat(name, cwd, age=0):
+                f = proj / f"{name}.jsonl"
+                f.write_text(json.dumps({"type": "user", "timestamp": "2026-12-01T10:00:00Z", "cwd": cwd,
+                                         "message": {"role": "user", "content": f"hello from {name}"}}) + "\n", encoding="utf-8")
+                os.utime(f, (time.time() - age,) * 2)
+
+            chat("terminal", "/work/project")
+            chat("ownrun", "/work/project")
+            chat("testrun", str(root / "ws"))
+            chat("old", "/work/project", age=9000)
+            native = store.create_session(title="native", workspace_id="kb", adapter="claude", model="m", mode="plan")
+            store.update_session(native["id"], backend_session_id="ownrun")
+            self.assertEqual(store.harness_run_ids(), {"ownrun"})
+            res = import_all_sessions(store, sources=["claude"], source_paths={"claude": root / "claude"},
+                                      since=time.time() - 3600, skip_ids=store.harness_run_ids(), skip_scratch=True)
+            self.assertEqual(res["totals"]["inserted"], 1)
+            self.assertEqual(len(store.search_messages("terminal")), 1)
+
+            home = Path.home() / ".config" / "kb-harness"
+            self.assertTrue(runs_by_itself(home, {}))
+            self.assertFalse(runs_by_itself(root, {}))  # a test server's throwaway folder
+            self.assertTrue(runs_by_itself(root, {"import_chats": True}))  # Docker, or a folder of your own
+            self.assertFalse(runs_by_itself(home, {"import_chats": False}))
 
     def test_capability_parity_includes_phase4(self):
         p = verify_parity(REPO_ROOT)

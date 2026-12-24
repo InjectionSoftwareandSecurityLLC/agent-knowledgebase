@@ -715,6 +715,11 @@ class SessionStore:
         """Idempotently import a historical session + messages into `harness.db` + FTS5.
 
         Never overwrites native harness sessions. Deduplicates by `(source, external_id)`.
+
+        Adds and updates messages, never deletes them: a source may drop its old messages (the voice
+        history keeps only the latest exchanges), and this database is the lasting record. Messages
+        are matched by `turn_id` where the source has one, otherwise by their text; a message that
+        has grown since the last import is updated in place.
         """
         if not messages:
             return {"action": "skipped_empty", "messages": 0}
@@ -730,20 +735,13 @@ class SessionStore:
             ).fetchone()
             if row:
                 sid = row["id"]
-                existing_cnt = conn.execute(
-                    "SELECT count(*) FROM messages WHERE session_id = ?", (sid,)
-                ).fetchone()[0]
-                if existing_cnt == len(messages) and (row["updated_at"] or "") >= u_at:
-                    return {"action": "unchanged", "session_id": sid, "messages": existing_cnt}
-                # Updated session: replace messages + FTS entries cleanly
-                conn.execute("DELETE FROM messages_fts WHERE session_id = ?", (sid,))
-                conn.execute("DELETE FROM messages WHERE session_id = ?", (sid,))
-                conn.execute(
-                    "UPDATE sessions SET title = ?, adapter = ?, model = ?, updated_at = ? WHERE id = ?",
-                    (clean_title, adapter, model, u_at, sid),
-                )
-                action = "updated"
+                stored = conn.execute(
+                    "SELECT id, role, content, created_at, json_extract(meta_json, '$.turn_id') AS turn "
+                    "FROM messages WHERE session_id = ? ORDER BY id", (sid,)
+                ).fetchall()
+                action = "unchanged"
             else:
+                stored = []
                 sid = secrets.token_hex(8)
                 conn.execute(
                     """
@@ -756,21 +754,77 @@ class SessionStore:
                 )
                 action = "inserted"
 
-            inserted = 0
+            by_turn = {(r["turn"], r["role"]): r for r in stored if r["turn"]}
+            by_text: dict[tuple[str, str], list] = {}
+            by_time: dict[tuple[str, str], list] = {}
+            for r in stored:
+                if not r["turn"]:
+                    by_text.setdefault((r["role"], r["content"]), []).append(r)
+                    by_time.setdefault((r["role"], r["created_at"]), []).append(r)
+            used: set[int] = set()
+            fresh: list[tuple[str, str, str, str]] = []
+            changed = False
             for m in messages:
                 content = str(m.get("content") or "").strip()
                 if not content:
                     continue
                 role = "user" if m.get("role") == "user" else "assistant"
                 m_ts = str(m.get("created_at") or c_at)
-                meta_s = json.dumps(m.get("meta") or {"imported": True, "source": source})
-                cur = conn.execute(
-                    "INSERT INTO messages (session_id, role, content, meta_json, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (sid, role, content, meta_s, m_ts),
-                )
+                meta = m.get("meta") or {"imported": True, "source": source}
+                turn = meta.get("turn_id")
+                if turn:
+                    old = by_turn.get((turn, role))
+                else:
+                    old = next((r for r in by_text.get((role, content), []) if r["id"] not in used), None)
+                if old is None:
+                    fresh.append((role, content, json.dumps(meta), m_ts))
+                    continue
+                used.add(old["id"])
+                if old["content"] != content:
+                    self._set_imported_text(conn, sid, old, content)
+                    changed = True
+
+            for role, content, meta_s, m_ts in fresh:
+                # A message read while it was still being written: same time, and the text goes on.
+                grown = next((r for r in by_time.get((role, m_ts), [])
+                              if r["id"] not in used and content.startswith(r["content"])), None)
+                if grown is not None:
+                    used.add(grown["id"])
+                    self._set_imported_text(conn, sid, grown, content)
+                else:
+                    cur = conn.execute(
+                        "INSERT INTO messages (session_id, role, content, meta_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (sid, role, content, meta_s, m_ts),
+                    )
+                    conn.execute(
+                        "INSERT INTO messages_fts(rowid, content, session_id, role) VALUES (?, ?, ?, ?)",
+                        (cur.lastrowid, content, sid, role),
+                    )
+                changed = True
+            if row and changed:
+                action = "updated"
                 conn.execute(
-                    "INSERT INTO messages_fts(rowid, content, session_id, role) VALUES (?, ?, ?, ?)",
-                    (cur.lastrowid, content, sid, role),
+                    "UPDATE sessions SET title = ?, adapter = ?, model = ?, updated_at = ? WHERE id = ?",
+                    (clean_title, adapter, model, max(u_at, row["updated_at"] or ""), sid),
                 )
-                inserted += 1
-        return {"action": action, "session_id": sid, "messages": inserted}
+            total = conn.execute("SELECT count(*) FROM messages WHERE session_id = ?", (sid,)).fetchone()[0]
+        return {"action": action, "session_id": sid, "messages": total}
+
+    @staticmethod
+    def _set_imported_text(conn, sid: str, old, content: str) -> None:
+        conn.execute("UPDATE messages SET content = ? WHERE id = ?", (content, old["id"]))
+        conn.execute("DELETE FROM messages_fts WHERE rowid = ?", (old["id"],))
+        conn.execute(
+            "INSERT INTO messages_fts(rowid, content, session_id, role) VALUES (?, ?, ?, ?)",
+            (old["id"], content, sid, old["role"]),
+        )
+
+    def harness_run_ids(self) -> set[str]:
+        """The CLI session ids this harness's own chats have used: those chats are here already."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT backend_session_id FROM sessions WHERE imported = 0 AND backend_session_id <> '' "
+                "UNION SELECT json_extract(meta_json, '$.backend_sid') FROM messages "
+                "WHERE json_extract(meta_json, '$.backend_sid') IS NOT NULL"
+            ).fetchall()
+        return {Path(str(r[0])).stem for r in rows}

@@ -695,7 +695,7 @@
     renderTranscript();
   }
   async function clearHistory() {
-    if (!global.confirm(`Forget your saved conversation with ${NAME()}? Later calls start fresh.`)) return;
+    if (!global.confirm(`Start fresh with ${NAME()}? Later calls won't pick up this conversation. The record stays in your saved chats.`)) return;
     try { await api("/api/livekit/history", { method: "DELETE" }); } catch (e) { toast(`Couldn't clear it: ${e.message}`, "err"); return; }
     st.past = []; if (!live()) { st.lines = []; st.segs.clear(); }
     renderTranscript();
