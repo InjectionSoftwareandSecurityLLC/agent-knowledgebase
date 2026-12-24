@@ -603,6 +603,15 @@ class BridgeCancelRequest(BaseModel):
     session_id: str = Field(max_length=64)
 
 
+VOICE_RELAY = "the user's voice assistant"
+
+
+class BridgeAgentsRequest(BaseModel):
+    op: str = "list"
+    agent: str = ""
+    text: str = ""
+
+
 class BridgeRenameRequest(BaseModel):
     session_id: str = Field(max_length=64)
     title: str = Field(..., min_length=1, max_length=120)
@@ -1145,7 +1154,7 @@ async def _proxy_signaling(websocket: WebSocket, upstream_url: str) -> None:
             pass
 
 
-def register(app, cfg, hub, store, require_auth) -> LiveController:
+def register(app, cfg, hub, store, require_auth, agent_talk=None) -> LiveController:
     live = LiveController(cfg, hub, store)
 
     def auth(request: Request, csrf: bool = False):
@@ -1385,6 +1394,14 @@ def register(app, cfg, hub, store, require_auth) -> LiveController:
         cancel_fn = getattr(hub, "cancel_turn", None)
         cancelled = bool(await cancel_fn(sid)) if callable(cancel_fn) else False
         return {"ok": True, "cancelled": cancelled, "title": str(sess.get("title") or "")}
+
+    @app.post("/api/livekit/bridge/agents")
+    async def livekit_bridge_agents(body: BridgeAgentsRequest, request: Request):
+        if not _bridge_ok(live, request):
+            raise HTTPException(status_code=403, detail="Forbidden.")
+        if agent_talk is None:
+            return {"ok": False, "error": "Agents aren't available here."}
+        return await agent_talk.run_command({**body.model_dump(), "relay": VOICE_RELAY})
 
     @app.post("/api/livekit/bridge/rename")
     async def livekit_bridge_rename(body: BridgeRenameRequest, request: Request):
@@ -1807,7 +1824,21 @@ def register(app, cfg, hub, store, require_auth) -> LiveController:
             res = await asyncio.to_thread(_recall_for_voice, query, scope, 5)
             return str(res.get("summary") or "No matching history or KB entries found.")
 
+        def _agents(op: str):
+            async def call(agent: str = "", message: str = "") -> str:
+                if agent_talk is None:
+                    return "Agents aren't available here."
+                from .livekit_agent.chat_bridge import format_agents_reply  # needs the optional voice packages
+
+                req = {"op": op, "agent": agent, "text": message, "relay": VOICE_RELAY}
+                return format_agents_reply(op, await agent_talk.run_command(req))
+            return call
+
         bridge = {
+            "list_agents": _agents("list"),
+            "read_agent": _agents("show"),
+            "message_agent": _agents("tell"),
+            "stop_agent": _agents("stop"),
             "list_chats": _list_chats,
             "send_to_chat": _send_to_chat,
             "recall_kb_and_chats": _recall_kb_and_chats,

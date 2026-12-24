@@ -20,6 +20,7 @@ CANCEL_PATH = "/api/livekit/bridge/cancel"
 RENAME_PATH = "/api/livekit/bridge/rename"
 CHATS_PATH = "/api/livekit/bridge/chats"
 COLAB_PATH = "/api/livekit/bridge/colab"
+AGENTS_PATH = "/api/livekit/bridge/agents"
 RECALL_PATH = "/api/livekit/bridge/recall"
 RECORD_VOICE_PATH = "/api/livekit/bridge/record_voice"
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
@@ -141,6 +142,42 @@ async def rename_chat(bridge_url: str, session_id: str, title: str) -> dict:
         return data if isinstance(data, dict) else {"ok": False}
     except (httpx.HTTPError, ValueError):
         return {"ok": False, "detail": "I couldn't reach the harness to rename that chat."}
+
+
+async def agents_command(bridge_url: str, op: str, agent: str = "", text: str = "") -> dict:
+    """List, read, message or stop any agent or subagent of the harness's chats."""
+    token = os.environ.get(TOKEN_ENV, "")
+    if not token or not is_loopback_url(bridge_url):
+        return {"ok": False, "error": "I can't reach the harness right now."}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0), verify=False) as client:
+            resp = await client.post(bridge_url.rstrip("/") + AGENTS_PATH, json={"op": op, "agent": agent, "text": text},
+                                     headers={"X-KB-Bridge": token})
+        data = resp.json() if resp.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError):
+        data = {}
+    return data if isinstance(data, dict) and data else {"ok": False, "error": "I couldn't reach the harness."}
+
+
+def format_agents_reply(op: str, data: dict) -> str:
+    """What the assistant says about an agents_command result."""
+    if not data.get("ok"):
+        return str(data.get("error") or "That didn't work.")
+    if op == "list":
+        rows = [(c["title"], a) for c in data.get("chats") or [] for a in c.get("agents") or []]
+        live = [r for r in rows if r[1].get("state") == "running"]
+        if not rows:
+            return "No chat has any subagents yet."
+        shown = live or sorted(rows, key=lambda r: r[1].get("started") or 0)[-5:]
+        lines = "; ".join(f"\"{a['label']}\" in the chat \"{title}\", {a['state']}" for title, a in shown[:8])
+        return (f"{len(live)} running: {lines}." if live else f"None are running. Most recent: {lines}.")
+    if op == "show":
+        said = [e for e in data.get("entries") or [] if e.get("who") == "agent" and e.get("text")]
+        step = next((e.get("label") for e in reversed(data.get("entries") or [])
+                     if e.get("who") == "tool" and e.get("state") == "active"), "")
+        words = " ".join(str(said[-1]["text"]).split())[:900] if said else "Nothing said yet."
+        return f"\"{data['agent']}\" is {data['state']}." + (f" Now: {step}." if step else "") + f" It last said: {words}"
+    return f"\"{data['agent']}\": {data.get('detail') or 'done.'}"
 
 
 async def list_chats(bridge_url: str) -> list[dict]:

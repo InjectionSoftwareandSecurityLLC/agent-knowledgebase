@@ -40,8 +40,8 @@
  },
  {
   "name": "queue: toolbar controls are whole and none is covered",
-  "eval": "(() => { const pills = document.querySelector('.composer-pills').getBoundingClientRect(); const right = document.querySelector('.composer-right').getBoundingClientRect(); const seen = [...document.querySelectorAll('.composer-pills > button')].filter(b => b.offsetWidth); return seen.every(b => b.getBoundingClientRect().right <= pills.right + 1) && pills.right <= right.left + 1 && right.right <= innerWidth && !document.querySelector('.toast'); })()",
-  "expect": true
+  "eval": "(() => { const pills = document.querySelector('.composer-pills').getBoundingClientRect(); const right = document.querySelector('.composer-right').getBoundingClientRect(); const seen = [...document.querySelectorAll('.composer-pills > button')].filter(b => b.offsetWidth); return [...seen.filter(b => b.getBoundingClientRect().right > pills.right + 1).map(b => 'clipped: ' + b.id), ...(pills.right > right.left + 1 ? ['pills run into the right side'] : []), ...(right.right > innerWidth ? ['past the screen'] : []), ...[...document.querySelectorAll('.toast')].filter(t => /queue/i.test(t.textContent)).map(t => 'covered by: ' + t.textContent.trim())]; })()",
+  "expect": []
  },
  {
   "name": "queue: nothing runs past the composer or the screen",

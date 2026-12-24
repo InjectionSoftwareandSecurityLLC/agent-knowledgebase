@@ -121,6 +121,8 @@ from .themes import (
 from .terminal_ws import run_pty_websocket
 from . import voice as voice_api
 from . import live_api
+from . import agent_chats
+from .agent_chats import LiveControl
 from . import ops_api
 from . import wiki_server
 from . import disk_api
@@ -433,6 +435,7 @@ class SessionHub:
         self.active_buffers: dict[str, dict] = {}
         self._session_events: dict[str, asyncio.Event] = {}
         self.queued_prompts: dict[str, list[dict]] = defaultdict(list)
+        self.controls: dict[str, LiveControl] = {}  # the way into each running turn (agent_chats.py)
         # Dynamic theme requests from running agents (written by the `kb-theme` helper).
         self.theme_inbox = Path(cfg.config_dir) / "theme-inbox"
         self.theme_inbox.mkdir(parents=True, exist_ok=True)
@@ -549,6 +552,7 @@ class SessionHub:
         prompt: str,
         explicit_allow_push: bool = False,
         voice: bool = False,
+        meta: dict | None = None,
     ) -> dict:
         sess = self.store.get_session(session_id)
         if not sess:
@@ -558,6 +562,7 @@ class SessionHub:
             "prompt": prompt,
             "allow_push": bool(explicit_allow_push),
             "voice": bool(voice),
+            "meta": meta or {},
             "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         }
         self.queued_prompts[session_id].append(item)
@@ -586,6 +591,30 @@ class SessionHub:
             "queue": list(kept),
         })
         return removed
+
+    async def say(self, session_id: str, text: str, meta: dict | None = None) -> bool:
+        """Give the running agent a message without stopping it. False if it can't take one now."""
+        control = self.controls.get(session_id)
+        if not self.is_running(session_id) or control is None or not control.put({"type": "say", "text": text}):
+            return False
+        msg = self._safe_add_message(session_id, "user", text, meta={"live": True, **(meta or {})})
+        if msg is not None:
+            await self.broadcast(session_id, {"type": "user_message", "message": msg})
+        return True
+
+    async def deliver(self, session_id: str, text: str, meta: dict | None = None) -> str:
+        """Get a message to a chat whatever it is doing: "live" (into the running turn), "queued" or "started"."""
+        if not self.is_running(session_id):
+            try:
+                await self.start_turn(session_id, text, message_meta=meta)
+                return "started"
+            except HTTPException as exc:
+                if not (exc.status_code == 409 and self.is_running(session_id)):
+                    raise  # else another message got there first
+        if await self.say(session_id, text, meta):
+            return "live"
+        await self.enqueue_prompt(session_id, text, meta=meta)
+        return "queued"
 
     async def cancel_turn(self, session_id: str) -> bool:
         ev = self.cancel_events.get(session_id)
@@ -700,6 +729,7 @@ class SessionHub:
         explicit_allow_push: bool = False,
         force: bool = False,
         voice: bool = False,
+        message_meta: dict | None = None,
     ) -> dict:
         interrupted: dict | None = None
         cur = self.store.get_session(session_id)
@@ -752,7 +782,7 @@ class SessionHub:
                 short = " ".join(prompt.strip().split())[:64]
                 self.store.update_session(session_id, title=short or "Chat")
 
-            user_msg = self.store.add_message(session_id, "user", prompt)
+            user_msg = self.store.add_message(session_id, "user", prompt, meta=message_meta)
             # Any manual prompt supersedes a previously waiting auto-resume entry.
             if self.store.get_resume(session_id) and self.store.get_resume(session_id).get("status") == "waiting":
                 self.store.cancel_resume(session_id)
@@ -768,6 +798,7 @@ class SessionHub:
                 "thinking": "",
                 "tools": [],
                 "steps": [],
+                "agents": {},  # Claude subagents seen this turn: {agent id: state, label, call}
                 "checklist": [],
                 "usage": {},
                 "status": "starting",
@@ -830,7 +861,7 @@ class SessionHub:
             if disk_api.halted():
                 raise HTTPException(status_code=423, detail="Disk halt. It goes out when you clear the halt.")
             await self.start_turn(sid, item["prompt"], explicit_allow_push=bool(item.get("allow_push")),
-                                  force=False, voice=bool(item.get("voice")))
+                                  force=False, voice=bool(item.get("voice")), message_meta=item.get("meta"))
         except HTTPException as exc:
             # Keep the message: it waits in the tray until the user sends it.
             self.queued_prompts[sid].insert(0, item)
@@ -965,6 +996,7 @@ class SessionHub:
                 usage_baseline=self._usage_baseline(sid, new_backend_sid),
             )
 
+            req.agents_dir = str(Path(self.cfg.config_dir) / "agents")
             saw_rate_limit = False
             rate_limit_cd = None
             overload_tries = 0
@@ -978,6 +1010,7 @@ class SessionHub:
             while True:
                 saw_overload = False
                 progress_mark = (len(buf["steps"]), len(buf["text"]))
+                req.control = self.controls[sid] = LiveControl()
                 async for ev in adapter.stream(req, cancel_ev):
                     if ev.type == "session_id" and ev.text:
                         new_backend_sid = ev.text
@@ -1025,6 +1058,10 @@ class SessionHub:
                             # This agent hasn't reported tokens (some only do at the end): show an estimate.
                             buf["usage"] = self._estimate_turn(req, buf)
                             await self.broadcast(sid, {"type": "usage", "data": buf["usage"]})
+                    elif ev.type == "agent":
+                        info = {"started": time.time(), **(buf["agents"].get(ev.data["id"]) or {}), **ev.data}
+                        buf["agents"][ev.data["id"]] = info
+                        await self.broadcast(sid, {"type": "agent", "data": info})
                     elif ev.type == "checklist":
                         steps_list = (ev.data or {}).get("steps") or []
                         buf["checklist"] = steps_list
@@ -1226,6 +1263,8 @@ class SessionHub:
                 "adapter": adapter.id,
                 "model": sess.get("model", ""),
             }
+            if adapter.id == "claude" and new_backend_sid:
+                meta["backend_sid"] = new_backend_sid
             if cancel_ev.is_set():
                 partial = "" if final_text == "(No text output returned.)" else final_text
                 tag = "*(Interrupted by a new message.)*" if buf.get("interrupted") else "*(Turn cancelled.)*"
@@ -1288,6 +1327,7 @@ class SessionHub:
             self.store.update_session(sid, status=final_status)
             self.active_buffers.pop(sid, None)
             self.cancel_events.pop(sid, None)
+            self.controls.pop(sid, None)
             self.active_tasks.pop(sid, None)
             self.theme_tokens.pop(sid, None)
             self.notify(sid)
@@ -1443,6 +1483,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         bg_recover = asyncio.create_task(_limit_recovery_loop())
         bg_theme = asyncio.create_task(hub.theme_inbox_loop())
         bg_disk = asyncio.create_task(disk.loop())
+        bg_agents = asyncio.create_task(agent_talk.rpc_loop())
         asyncio.create_task(_warm_caches())
         asyncio.create_task(live.autostart())  # KB Assistant Live worker, if turned on
         asyncio.create_task(wiki_srv.autostart())  # KB wiki server job, if turned on
@@ -1457,6 +1498,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             bg_recover.cancel()
             bg_theme.cancel()
             bg_disk.cancel()
+            bg_agents.cancel()
             await hub.shutdown_all()
 
     app = FastAPI(title="KB Harness", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -1577,7 +1619,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         description="Native UI styles, cyber theme polish, chat search/rename, routing combos/costs, and settings controls.",
         optional=False,
         enabled=True,
-        css_assets=["/static/native_ui.css?v=20261221n", "/static/cyber_fx.css?v=20261222a"],
+        css_assets=["/static/native_ui.css?v=20261221n", "/static/cyber_fx.css?v=20261222a", "/static/agents.css?v=20261224a"],
         js_assets=[
             "/static/chat_search.js?v=20261221a",
             "/static/chat_rename.js?v=20261221a",
@@ -1585,6 +1627,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             "/static/settings_ui.js?v=20261221b",
             "/static/file_manage.js?v=20261221a",
             "/static/disk_watch.js?v=20261223b",
+            "/static/agents.js?v=20261224a",
         ],
     ))
     plugin_registry.add(HarnessPlugin(
@@ -1660,7 +1703,9 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
 
     voice_api.register(app, cfg, require_auth)
     ops_api.register(app, hub, store, cfg, require_auth)
-    live = live_api.register(app, cfg, hub, store, require_auth)
+    agent_talk = agent_chats.register(app, hub, store, cfg, require_auth)
+    app.state.agent_talk = agent_talk
+    live = live_api.register(app, cfg, hub, store, require_auth, agent_talk)
     disk = disk_api.register(app, hub, cfg, require_auth)
     wiki_srv = wiki_server.register(app, cfg, require_auth)
     colab_mgr = colab_gpu.register(app, cfg, require_auth)
@@ -2451,6 +2496,18 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         if not removed:
             raise HTTPException(status_code=404, detail="Queued message not found.")
         return {"ok": True, "removed": removed, "queue": list(hub.queued_prompts.get(session_id) or [])}
+
+    @app.post("/api/sessions/{session_id}/queue/{item_id}/say")
+    async def say_queued_prompt(session_id: str, item_id: str, request: Request):
+        """Give the running agent a queued message now, without stopping it."""
+        require_auth(request, cfg.data["auth"], check_csrf=True)
+        item = next((i for i in hub.queued_prompts.get(session_id) or [] if i["id"] == item_id), None)
+        if not item:
+            raise HTTPException(status_code=404, detail="Queued message not found.")
+        if item.get("allow_push") or not await hub.say(session_id, item["prompt"]):
+            raise HTTPException(status_code=409, detail="This agent can't take it mid-turn. It stays in the queue.")
+        await hub.remove_queued(session_id, item_id)
+        return {"ok": True, "queue": list(hub.queued_prompts.get(session_id) or [])}
 
     @app.post("/api/sessions/{session_id}/queue/{item_id}/force")
     async def force_queued_prompt(session_id: str, item_id: str, request: Request):

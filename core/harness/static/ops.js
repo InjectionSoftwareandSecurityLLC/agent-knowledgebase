@@ -86,7 +86,7 @@
     const tok = t.usage && (t.usage.total_tokens || ((t.usage.input_tokens || 0) + (t.usage.output_tokens || 0)));
     const where = t.workspace_path || t.workspace || "";
     const subHtml = subs.map((a) => `<div class="ops-sub ${a.state === "active" ? "live" : ""}">
-        <div class="ops-sub-head">${stateIco(a.state)}<span class="ops-step-lbl">${esc(a.label)}</span>${agentChips(Object.assign({ name: "agent" }, a))}<span class="ops-dim">${(a.steps || []).length} steps</span></div>
+        <div class="ops-sub-head">${stateIco(a.state)}<span class="ops-step-lbl">${esc(a.label)}</span>${agentChips(Object.assign({ name: "agent" }, a))}<span class="ops-dim">${(a.steps || []).length} steps</span><button type="button" class="ops-btn" data-agent-call="${esc(a.id)}" data-agent-sid="${esc(key)}">Open its chat</button></div>
         ${(a.steps || []).slice(-12).map((s) => stepRow(s, `${key}:${a.id}`)).join("")}
         ${a.output ? `<details class="ops-step" data-key="${esc(key + ":" + a.id + ":out")}" ${st.open.has(key + ":" + a.id + ":out") ? "open" : ""}><summary><span class="ops-ico ok">↳</span><span class="ops-step-lbl">Result</span></summary><pre class="ops-pre out">${esc(a.output)}</pre></details>` : ""}
       </div>`).join("");

@@ -1,0 +1,174 @@
+[
+ {
+  "name": "agents: open Chat and start a turn with an agent inside an agent",
+  "eval": "(KBDock.applyPreset('Chat'), KBDock.show('chat'), window.KBMobileNav?.setChatOpen?.(true), (() => { const t = document.getElementById('chat-input'); t.value = 'AGENT-CHAT look around'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })())"
+ },
+ {
+  "name": "agents: the bar counts both layers",
+  "wait": "/2 agents working/.test(document.getElementById('agents-bar').textContent) && !document.getElementById('agents-bar').classList.contains('hidden')",
+  "timeout": 15
+ },
+ {
+  "name": "agents: the inner agent stays out of the chat's own work log",
+  "eval": "document.querySelectorAll('#inline-live-msg .act-step').length",
+  "expect": 1
+ },
+ {
+  "name": "agents: a queued message can be added to the running turn",
+  "eval": "(() => { const t = document.getElementById('chat-input'); t.value = 'Also count them'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('queue-btn').click(); return true; })()"
+ },
+ {
+  "name": "agents: it is in the tray",
+  "wait": "!!document.querySelector('#composer-queue-tray .q-say-btn')",
+  "timeout": 8
+ },
+ {
+  "name": "agents: add it now",
+  "click": "#composer-queue-tray .q-say-btn"
+ },
+ {
+  "name": "agents: the lead got it and is still running",
+  "wait": "document.getElementById('chat-messages').textContent.includes('LEAD HEARD: Also count them') && !!document.getElementById('inline-live-msg')",
+  "timeout": 10
+ },
+ {
+  "name": "agents: open the panel",
+  "click": "#agents-bar"
+ },
+ {
+  "name": "agents: the tree shows two layers, the inner one indented",
+  "wait": "(() => { const l = [...document.querySelectorAll('.ag-tree li')]; return l.length === 2 && l[1].textContent.includes('Deep dive') && l[1].getBoundingClientRect().left > l[0].getBoundingClientRect().left && l.every(x => x.textContent.includes('working')); })()",
+  "timeout": 8
+ },
+ {
+  "screenshot": "agents_tree.png"
+ },
+ {
+  "name": "agents: open the inner agent",
+  "eval": "([...document.querySelectorAll('.ag-tree button')].find(b => b.textContent.includes('Deep dive')).click(), true)"
+ },
+ {
+  "name": "agents: its words, its step and the layers above it",
+  "wait": "(() => { const p = document.getElementById('agent-panel'); return p.querySelector('.ag-body').textContent.includes('Reading the files now.') && !!p.querySelector('.ag-step') && p.querySelector('.ag-trail').textContent.replace(/\\s+/g, ' ').includes('Agents›Survey the files›Deep dive'); })()",
+  "timeout": 8
+ },
+ {
+  "name": "agents: what an agent was given is text, never HTML",
+  "eval": "document.querySelectorAll('#agent-panel img').length",
+  "expect": 0
+ },
+ {
+  "name": "agents: nothing runs off the screen",
+  "eval": "(() => { const p = document.getElementById('agent-panel').getBoundingClientRect(), b = document.querySelector('.ag-body'), f = document.querySelector('.ag-send').getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth + 1 && b.scrollWidth <= b.clientWidth + 1 && p.right <= innerWidth + 1 && f.bottom <= innerHeight + 1 && f.right <= innerWidth + 1; })()",
+  "expect": true
+ },
+ {
+  "name": "agents: the panel fills a phone",
+  "only": "phone",
+  "eval": "(() => { const r = document.getElementById('agent-panel').getBoundingClientRect(); return r.left === 0 && Math.round(r.width) === innerWidth && r.height >= innerHeight - 2; })()",
+  "expect": true
+ },
+ {
+  "name": "agents: phone buttons are big enough to tap",
+  "only": "phone",
+  "eval": "[...document.querySelectorAll('#agent-panel button, #agent-panel .ag-step summary')].filter(b => b.offsetWidth).filter(b => b.getBoundingClientRect().height < 43.5).map(b => b.textContent.trim())",
+  "expect": []
+ },
+ {
+  "name": "agents: on a desktop the chat stays usable beside it",
+  "only": "desktop",
+  "eval": "document.querySelector('.composer-dock').getBoundingClientRect().right <= document.getElementById('agent-panel').getBoundingClientRect().left + 1",
+  "expect": true
+ },
+ {
+  "name": "agents: notices don't cover the composer",
+  "eval": "(() => { KBApp.toast('A notice', 'info', 600); const t = document.getElementById('toast-stack').getBoundingClientRect(), f = document.querySelector('.ag-form').getBoundingClientRect(); return t.height > 0 && t.bottom <= f.top; })()",
+  "expect": true
+ },
+ {
+  "name": "agents: write to it",
+  "eval": "(() => { const t = document.querySelector('#agent-panel textarea'); t.value = 'Look at the dates too'; t.dispatchEvent(new Event('input', {bubbles: true})); document.querySelector('.ag-send').click(); return true; })()"
+ },
+ {
+  "name": "agents: it says when the message will be read",
+  "wait": "/current step/.test(document.querySelector('.ag-note').textContent) || !!document.querySelector('.ag-body .ag-from-you')",
+  "timeout": 5
+ },
+ {
+  "name": "agents: the agent answers in its chat",
+  "wait": "(() => { const b = document.querySelector('.ag-body'); return !!b.querySelector('.ag-from-you') && b.querySelector('.ag-from-you').textContent.includes('Look at the dates too') && /HEARD \\d+ characters/.test(b.textContent); })()",
+  "timeout": 12
+ },
+ {
+  "name": "agents: the notice goes once the message has arrived",
+  "wait": "document.querySelector('.ag-note').textContent === ''",
+  "timeout": 5
+ },
+ {
+  "screenshot": "agents_chat.png"
+ },
+ {
+  "name": "agents: it finishes, and says so in words",
+  "wait": "document.querySelector('.ag-line .ag-state').textContent.includes('finished') && !document.querySelector('[data-act=stop]')",
+  "timeout": 12
+ },
+ {
+  "name": "agents: the main turn has ended",
+  "wait": "!document.getElementById('inline-live-msg')",
+  "timeout": 12
+ },
+ {
+  "name": "agents: go on talking to the finished agent",
+  "eval": "(() => { const t = document.querySelector('#agent-panel textarea'); t.value = 'What did you find?'; t.dispatchEvent(new Event('input', {bubbles: true})); document.querySelector('.ag-send').click(); return true; })()"
+ },
+ {
+  "name": "agents: it answers with its history above",
+  "wait": "(() => { const t = document.querySelector('.ag-body').textContent; return t.includes('Reading the files now.') && t.includes('From here you talk to it directly') && t.includes('What did you find?') && t.includes('FINAL ANSWER'); })()",
+  "timeout": 15
+ },
+ {
+  "name": "agents: its answer can go to the main chat",
+  "wait": "!!document.querySelector('[data-act=lead]')",
+  "timeout": 8
+ },
+ {
+  "screenshot": "agents_continued.png"
+ },
+ {
+  "name": "agents: send it",
+  "click": "[data-act=lead]"
+ },
+ {
+  "name": "agents: the main chat has it",
+  "wait": "document.getElementById('chat-messages').textContent.includes('I talked to your subagent \"Deep dive\"')",
+  "timeout": 10
+ },
+ {
+  "name": "agents: that chat isn't in the chat list",
+  "eval": "KBApp.sessions().some(s => s.title === 'Deep dive')",
+  "expect": false
+ },
+ {
+  "name": "agents: Escape closes the panel",
+  "eval": "(document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'})), document.getElementById('agent-panel').classList.contains('hidden'))",
+  "expect": true
+ },
+ {
+  "name": "agents: the main turn ends",
+  "wait": "!document.getElementById('inline-live-msg')",
+  "timeout": 12
+ },
+ {
+  "name": "agents: a step in a saved work log opens the agent",
+  "eval": "(() => { const b = document.querySelector('#chat-messages [data-agent-call]'); b.click(); return true; })()"
+ },
+ {
+  "name": "agents: it opened",
+  "wait": "document.querySelector('#agent-panel .ag-trail [aria-current]').textContent === 'Survey the files'",
+  "timeout": 8
+ },
+ {
+  "name": "agents: close it",
+  "click": ".ag-close"
+ }
+]

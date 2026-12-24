@@ -9,6 +9,7 @@ and automatic usage + list-price cost accounting.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import os
 import secrets
 import time
@@ -16,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from . import disk_watchdog
+from .agent_chats import Inbox, LiveControl, Run
+from .agent_inbox_hook import as_turn
 from .adapters import AdapterRegistry
 from .adapters.base import RunRequest
 from .combos import get_combos, resolve_combo
@@ -36,6 +39,7 @@ async def dispatch_subagent(
     model_id: str = "",
     mode: str = "plan",
     timeout: int = 300,
+    label: str = "",
     config_dir: Path = DEFAULT_CONFIG_DIR,
     kb_root: Path = KB_ROOT,
     dry_run: bool = False,
@@ -125,8 +129,11 @@ async def dispatch_subagent(
             "trace": trace,
         }
 
+    agents_dir = Path(config_dir) / "agents"
+    inbox = Inbox(agents_dir)
+    run = Run(agents_dir, f"subagent-{secrets.token_hex(6)}")
     req = RunRequest(
-        session_id=f"subagent-{secrets.token_hex(6)}",
+        session_id=run.id,
         prompt=clean_prompt,
         workspace_path=ws_path,
         kb_root=str(Path(kb_root).resolve()),
@@ -134,31 +141,110 @@ async def dispatch_subagent(
         mode=eff_mode,
         allow_push=False,
         binary_override=overrides.get(chosen_adapter),
+        agents_dir=str(agents_dir),
     )
+    run.start(
+        session=os.environ.get("KB_SESSION_ID") or os.environ.get("KB_HARNESS_SESSION_ID") or "",
+        parent=os.environ.get("KB_AGENT_ID", ""), label=(label or clean_prompt.splitlines()[0])[:120],
+        adapter=chosen_adapter, model=chosen_model, mode=eff_mode, workspace=ws_path, backend_session_id="",
+    )
+    run.add({"who": "lead", "text": clean_prompt})
 
+    deadline = time.monotonic() + max(10, int(timeout))
+    stopped = False
     cancel_event = asyncio.Event()
     started = time.monotonic()
     chunks: list[str] = []
     errors: list[str] = []
     usage: dict[str, Any] = {}
 
-    async def _collect() -> None:
+    def _note(messages: list[dict]) -> None:
+        nonlocal deadline
+        for m in messages:
+            run.add({"who": "relay" if m.get("relay") else "you", "by": m.get("relay") or "", "text": m["text"]})
+        deadline += max(10, int(timeout))  # what a person asks for on top gets time of its own
+
+    async def _listen(control: LiveControl) -> None:
+        """Pass on what people write to this agent, and stop it or one of its subagents when asked."""
+        nonlocal stopped
+        while True:
+            await asyncio.sleep(0.4)
+            for target in run.stops():
+                if target == run.id:
+                    stopped = True
+                    cancel_event.set()
+                else:
+                    control.put({"type": "stop_agent", "id": target})
+            if not inbox.waiting(run.id):
+                continue
+            if not control.ready:
+                if run.meta.get("backend_session_id"):
+                    cancel_event.set()  # this CLI takes no messages mid-turn: stop, then resume with it
+            elif not control.closed:
+                messages = inbox.take(run.id)
+                if messages and control.put({"type": "say", "text": as_turn(messages)}):
+                    _note(messages)
+
+    async def _turn() -> None:
         nonlocal usage
         async for ev in adapter.stream(req, cancel_event):
             if ev.type == "delta" and ev.text:
                 chunks.append(ev.text)
+                run.add({"who": "agent", "text": ev.text})
+            elif ev.type == "tool" and not (ev.data or {}).get("parent"):
+                run.add({"who": "tool", **{k: ev.data.get(k) or "" for k in ("id", "label", "state", "detail", "output")}})
+            elif ev.type == "session_id" and ev.text and ev.text != run.meta.get("backend_session_id"):
+                run.save(backend_session_id=ev.text)
             elif ev.type == "error" and ev.text:
                 errors.append(ev.text)
+                run.add({"who": "mark", "text": ev.text})
             elif ev.type == "usage" and isinstance(ev.data, dict):
                 usage = dict(ev.data)
             elif ev.type == "done" and isinstance(ev.data, dict):
                 if isinstance(ev.data.get("usage"), dict):
                     usage = ev.data["usage"]
 
+    async def _collect() -> None:
+        nonlocal req, cancel_event
+        while True:
+            control = LiveControl()
+            req = dataclasses.replace(req, control=control)
+            listener = asyncio.create_task(_listen(control))
+            try:
+                await _turn()
+            finally:
+                listener.cancel()
+            messages = [] if stopped or errors else inbox.take(run.id)
+            if not messages:
+                return
+            _note(messages)
+            backend, again = run.meta.get("backend_session_id") or "", as_turn(messages)
+            if not backend:  # a CLI that can't resume: give it the conversation so far
+                again = f"Your task was:\n{clean_prompt}\n\nYour answer so far:\n{''.join(chunks)[-12000:]}\n\n{again}"
+            chunks.append("\n\n")
+            cancel_event = asyncio.Event()
+            req = dataclasses.replace(req, prompt=again, backend_session_id=backend)
+
+    async def _until_deadline() -> None:
+        work = asyncio.create_task(_collect())
+        try:
+            while not work.done():
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise asyncio.TimeoutError
+                await asyncio.wait({work}, timeout=min(left, 5))
+            await work
+        finally:
+            work.cancel()
+
     prev_depth = os.environ.get("KB_SUBAGENT_DEPTH")
+    prev_agent = os.environ.get("KB_AGENT_ID")
     os.environ["KB_SUBAGENT_DEPTH"] = str(depth + 1)
+    os.environ["KB_AGENT_ID"] = run.id
     try:
-        await asyncio.wait_for(_collect(), timeout=max(10, int(timeout)))
+        await _until_deadline()
+        if stopped:
+            errors.append("The user stopped this agent.")
     except asyncio.TimeoutError:
         cancel_event.set()
         errors.append(f"Subagent timed out after {timeout}s.")
@@ -170,6 +256,11 @@ async def dispatch_subagent(
             os.environ.pop("KB_SUBAGENT_DEPTH", None)
         else:
             os.environ["KB_SUBAGENT_DEPTH"] = prev_depth
+        if prev_agent is None:
+            os.environ.pop("KB_AGENT_ID", None)
+        else:
+            os.environ["KB_AGENT_ID"] = prev_agent
+        run.save(state="stopped" if stopped else "failed" if errors else "finished")
 
     usage = normalize_usage(usage)
     elapsed = round(time.monotonic() - started, 2)

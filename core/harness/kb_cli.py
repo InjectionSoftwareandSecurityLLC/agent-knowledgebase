@@ -450,6 +450,21 @@ def _print_human(cmd: str, res: dict[str, Any]) -> None:
                 est = "~" if r.get("estimated") else ""
                 print(f"  {str(lbl)[:38]:<38} list={est}${r.get('list_usd', 0):.4f}  "
                       f"turns={r.get('turns', 0):<4} tokens={r.get('tokens', 0):,}")
+    elif cmd == "agents":
+        if "chats" in res:
+            if not any(c["agents"] for c in res["chats"]):
+                print("No agents in recent chats.")
+            for c in res["chats"]:
+                print(f"{c['title']}  [chat {c['session']}]{'  running' if c['running'] else ''}")
+                for a in c["agents"]:
+                    print(f"{'  ' * a['depth']}{a['state']:<9} {a['label']}  ({a['model'] or a['type']}) {a['id']}")
+        elif "entries" in res:
+            print(f"{res['agent']}: {res['state']}")
+            for e in res["entries"]:
+                who = e.get("by") or {"you": "USER", "lead": "BRIEF", "agent": "AGENT", "tool": "tool"}.get(e["who"], e["who"])
+                print(f"[{who}{', not read yet' if e.get('waiting') else ''}] {e.get('text') or e.get('label') or ''}")
+        else:
+            print(f"{res['agent']}: {res.get('detail') or 'done'}")
     elif cmd == "delegate":
         if res.get("dry_run"):
             print(f"Delegate dry-run: {res.get('adapter')}/{res.get('model')} [combo={res.get('combo')}, source={res.get('source')}]")
@@ -624,7 +639,15 @@ def main(argv: list[str] | None = None) -> int:
     p_del.add_argument("--mode", choices=["plan", "edit"], default="plan", help="Subagent mode (default: plan).")
     p_del.add_argument("--workspace", default=None, help="Workspace path (default: KB root).")
     p_del.add_argument("--timeout", type=int, default=300, help="Timeout in seconds (default: 300).")
+    p_del.add_argument("--label", default="", help="Short name for the agent, shown to the user (default: the prompt's first line).")
     p_del.add_argument("--dry-run", action="store_true", help="Resolve combo/model without executing.")
+
+    p_ag = sub.add_parser("agents", parents=[common], help="Every agent and subagent of the harness's chats: list, show, tell, stop.")
+    p_ag.add_argument("op", nargs="?", choices=["list", "show", "tell", "stop"], default="list")
+    p_ag.add_argument("agent", nargs="?", default="", help="Agent id, or part of its name.")
+    p_ag.add_argument("text", nargs="?", default="", help="For `tell`: the message.")
+    p_ag.add_argument("--chat", default="", help="Only this chat (its id).")
+    p_ag.add_argument("--last", type=int, default=20, help="For `show`: how many entries (default: 20).")
 
     sub.add_parser("disk", help="Disk watchdog: status, review, propose PATH... --why TEXT, pending (see disk_watchdog.py).")
     sub.add_parser("linux-test", help="Run a project's tests on x64 Arch Linux, and with --docker on a real Linux Docker daemon.")
@@ -942,9 +965,20 @@ def main(argv: list[str] | None = None) -> int:
             model_id=args.model,
             mode=args.mode,
             timeout=args.timeout,
+            label=args.label,
             kb_root=kb_root,
             dry_run=bool(args.dry_run),
         )
+    elif args.cmd == "agents":
+        from core.harness.agent_chats import ask_harness
+
+        # Run by an agent (rather than typed by a person), the message says who passed it on.
+        by_agent = os.environ.get("KB_SESSION_ID") or os.environ.get("KB_HARNESS_SESSION_ID") or os.environ.get("CLAUDECODE")
+        title = os.environ.get("KB_SESSION_TITLE") or "another chat"
+        res = ask_harness(Path(os.environ.get("KB_HARNESS_CONFIG_DIR") or DEFAULT_CONFIG_DIR), {
+            "op": args.op, "agent": args.agent, "text": args.text, "session": args.chat, "last": args.last,
+            "relay": f'the assistant in the chat "{title}"' if by_agent else "",
+        })
     else:
         res = {"ok": False, "error": f"Unknown command: {args.cmd}"}
 

@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from ..quota import EFFORT_LABELS, EFFORT_ORDER, classify_remaining, format_reset_eta, format_reset_when
 from ..usage import UsageMeter, add_usage, normalize_usage
 from .base import (
+    AGENT_INBOX_SCRIPT,
     CLAIMS_SCRIPT,
     STREAM_LIMIT,
     DISK_WATCHDOG_SCRIPT,
@@ -282,6 +283,78 @@ def _probe_claude_usage(binary: str) -> dict | None:
     return parsed or None
 
 
+class _LiveInput:
+    """The CLI's stdin during a turn: the prompt, then messages and stop requests while it works.
+
+    The CLI runs until stdin is closed, so it is closed once the turn has ended, no subagent is still
+    working and nothing waits to be sent. Closing early is safe: the CLI finishes what it has first.
+    """
+
+    def __init__(self, stdin: asyncio.StreamWriter, control) -> None:
+        self._stdin = stdin
+        self._control = control
+        self._agents: set[str] = set()
+        self._ended = False
+        self._task: asyncio.Task | None = None
+
+    def start(self, prompt: str) -> None:
+        self._task = asyncio.create_task(self._pump(prompt))
+        if self._control is not None:
+            self._control.ready = True
+
+    async def _send(self, obj: dict) -> None:
+        self._stdin.write((json.dumps(obj) + "\n").encode())
+        await self._stdin.drain()
+
+    async def _say(self, text: str) -> None:
+        await self._send({"type": "user", "parent_tool_use_id": None,
+                          "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+
+    async def _pump(self, prompt: str) -> None:
+        try:
+            await self._say(prompt)
+            while self._control is not None:
+                item = await self._control.get()
+                if item.get("type") == "say":
+                    self._ended = False
+                    await self._say(item["text"])
+                elif item.get("type") == "stop_agent":
+                    await self._send({"type": "control_request", "request_id": f"stop-{item['id']}",
+                                      "request": {"subtype": "stop_task", "task_id": item["id"]}})
+        except (BrokenPipeError, ConnectionResetError, RuntimeError):
+            self.close()  # the CLI has gone: its exit says why
+
+    def subagent_event(self, obj: dict) -> dict | None:
+        aid, kind = str(obj.get("task_id") or ""), obj.get("subtype")
+        if kind == "task_started" and obj.get("task_type") == "local_agent":
+            self._agents.add(aid)
+            state = "running"
+        elif kind == "task_notification" and aid in self._agents:
+            self._agents.discard(aid)
+            state = "finished" if obj.get("status") == "completed" else "stopped"
+            self._close_if_done()
+        else:
+            return None
+        return {"id": aid, "state": state, "call": str(obj.get("tool_use_id") or ""),
+                "label": str(obj.get("description") or "")}
+
+    def turn_ended(self) -> None:
+        self._ended = True
+        self._close_if_done()
+
+    def _close_if_done(self) -> None:
+        if self._ended and not self._agents and (self._control is None or self._control.empty()):
+            self.close()
+
+    def close(self) -> None:
+        if self._control is not None:
+            self._control.close()
+        if self._task is not None and self._task is not asyncio.current_task():
+            self._task.cancel()
+        if not self._stdin.is_closing():
+            self._stdin.close()
+
+
 class ClaudeAdapter(BaseAdapter):
     id = "claude"
     display_name = "Claude Code (claude)"
@@ -499,6 +572,8 @@ class ClaudeAdapter(BaseAdapter):
         cmd = [
             binary,
             "-p",
+            "--input-format",
+            "stream-json",
             "--output-format",
             "stream-json",
             "--verbose",
@@ -537,10 +612,16 @@ class ClaudeAdapter(BaseAdapter):
                 "matcher": "Edit|MultiEdit|Write|NotebookEdit",
                 "hooks": [{"type": "command", "command": hook, "timeout": 200}],
             })
-        if pre_hooks:
-            cmd.extend(["--settings", json.dumps({"hooks": {"PreToolUse": pre_hooks}})])
-
-        cmd.extend(["--", build_effective_prompt(req)])
+        hooks = {"PreToolUse": pre_hooks}
+        if req.agents_dir:
+            # A person's message to a subagent. The shell test keeps the usual case (none waiting) cheap.
+            box = shlex.quote(os.path.join(req.agents_dir, "inbox"))
+            cmd_in = (f'[ -n "$(ls -A {box} 2>/dev/null)" ] || exit 0; exec {shlex.quote(sys.executable)} -I '
+                      f"{shlex.quote(AGENT_INBOX_SCRIPT)} {shlex.quote(req.agents_dir)}")
+            entry = {"matcher": "*", "hooks": [{"type": "command", "command": cmd_in, "timeout": 30}]}
+            pre_hooks.append(entry)
+            hooks["SubagentStop"] = [entry]
+        cmd.extend(["--settings", json.dumps({"hooks": hooks})])
 
         emitted = False
         sub_notes = 0
@@ -550,7 +631,7 @@ class ClaudeAdapter(BaseAdapter):
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 cwd=req.workspace_path,
-                stdin=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 limit=STREAM_LIMIT,
@@ -559,6 +640,8 @@ class ClaudeAdapter(BaseAdapter):
             track_process(req.session_id, proc.pid)  # for the Command view
             stderr_task = asyncio.create_task(drain_stderr(proc.stderr))
             watcher = asyncio.create_task(watch_cancel_with_kill(proc, cancel_event))
+            typed = _LiveInput(proc.stdin, req.control)
+            typed.start(build_effective_prompt(req))
             try:
                 assert proc.stdout is not None
                 while True:
@@ -580,6 +663,12 @@ class ClaudeAdapter(BaseAdapter):
                         yield StreamEvent(type="session_id", text=sid)
 
                     otype = obj.get("type")
+                    if otype == "system" and obj.get("task_type", "local_agent") == "local_agent":
+                        info = typed.subagent_event(obj)
+                        if info:
+                            step = open_steps.get(info["call"]) or {}
+                            yield StreamEvent(type="agent", data={**info, "parent_call": step.get("parent") or "",
+                                                                  "type": step.get("agent_type") or ""})
                     # Subagent traffic carries the id of the Agent/Task call that spawned it.
                     parent = obj.get("parent_tool_use_id") or ""
                     if otype == "assistant" and isinstance((obj.get("message") or {}).get("usage"), dict):
@@ -636,6 +725,7 @@ class ClaudeAdapter(BaseAdapter):
                             data["output"] = _clip(tool_result_text(blk.get("content")), MAX_STEP_OUTPUT)
                             yield StreamEvent(type="tool", text=data["label"], data=data)
                     elif otype == "result":
+                        typed.turn_ended()
                         u = obj.get("usage")
                         u_out = _turn_usage(obj, req.usage_baseline) if isinstance(u, dict) and u else {}
                         if u_out:
@@ -655,6 +745,7 @@ class ClaudeAdapter(BaseAdapter):
                 yield StreamEvent(type="done", data={"exit_code": rc})
             finally:
                 watcher.cancel()
+                typed.close()
                 if not stderr_task.done():
                     stderr_task.cancel()
                 if proc.returncode is None:

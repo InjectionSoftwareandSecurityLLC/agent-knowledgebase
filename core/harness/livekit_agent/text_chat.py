@@ -238,6 +238,41 @@ def _unified_declarations() -> list[dict]:
             "parameters": {"type": "OBJECT", "properties": {}},
         },
         {
+            "name": "list_agents",
+            "description": "List the agents and subagents working inside the user's harness chats, at every level, and whether each is running.",
+            "parameters": {"type": "OBJECT", "properties": {}},
+        },
+        {
+            "name": "read_agent",
+            "description": "Say what one agent or subagent is doing and what it last said.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {"agent": {"type": "STRING", "description": "Its name, or part of it."}},
+                "required": ["agent"],
+            },
+        },
+        {
+            "name": "message_agent",
+            "description": "Give one named agent or subagent a message from the user, in the user's own words. Only when the user asks to tell, ask or correct a particular agent.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "agent": {"type": "STRING", "description": "Its name, or part of it."},
+                    "message": {"type": "STRING", "description": "The user's message, verbatim."},
+                },
+                "required": ["agent", "message"],
+            },
+        },
+        {
+            "name": "stop_agent",
+            "description": "Stop one named agent or subagent; the rest of the chat goes on. Only when the user asks.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {"agent": {"type": "STRING", "description": "Its name, or part of it."}},
+                "required": ["agent"],
+            },
+        },
+        {
             "name": "recall_kb_and_chats",
             "description": "Search the user's shared Knowledgebase (skills & wiki) and past chat/voice history in harness.db (FTS5) to recall prior decisions, workflows, or facts.",
             "parameters": {

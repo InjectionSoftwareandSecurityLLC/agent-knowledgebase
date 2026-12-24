@@ -180,6 +180,10 @@ class RunRequest:
     # Claude reports subagents' tokens only in a figure that grows over the whole CLI session: its
     # value after the previous turn, or None if unknown (then only the main agent is counted).
     usage_baseline: dict | None = None
+    # Talking to agents while they work (agent_chats.py): where messages to subagents wait, and the way
+    # into this turn's own agent. An adapter that reads `control` sets `control.ready`.
+    agents_dir: str = ""
+    control: "object | None" = None
 
 
 @dataclasses.dataclass
@@ -314,6 +318,7 @@ class PushGuardEnv:
 CLAIMS_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "claims.py")
 THEME_CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "theme_cli.py")
 KB_CLI_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb_cli.py")
+AGENT_INBOX_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agent_inbox_hook.py")
 TOOL_GUARD_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tool_guard.py")
 DISK_WATCHDOG_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "disk_watchdog.py")
 TOOL_FILTER_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tool_filter.py")

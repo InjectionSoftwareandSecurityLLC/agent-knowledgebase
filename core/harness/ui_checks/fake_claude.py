@@ -17,7 +17,9 @@ def out(obj, pause=0.15):
 
 out({"type": "system", "subtype": "init", "session_id": "fake-session-1"})
 # Only the new prompt picks a mode: injected chat history may quote earlier test prompts.
-PROMPT = (sys.argv[-1] if len(sys.argv) > 1 else "").rsplit("[END CONTEXT", 1)[-1]
+# The harness writes the prompt, and anything said during the turn, to stdin as JSON lines.
+SENT = json.loads(sys.stdin.readline())["message"]["content"][0]["text"]
+PROMPT = SENT.rsplit("[END CONTEXT", 1)[-1]
 if "QUOTA-FAR" in PROMPT:
     # Quota fallback check: some code work, then a limit that lasts hours.
     out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "e1", "name": "Edit", "input": {"file_path": "app.py", "old_string": "a", "new_string": "b"}}]}})
@@ -58,7 +60,7 @@ if "PARALLEL-PROBE" in PROMPT:
                            input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "ui_parallel_probe.txt"}, "cwd": os.getcwd()}),
                            env=dict(os.environ, KB_CLAIM_WAIT="2"))
         rc, why = r.returncode, r.stderr.strip()[:60]
-    gate = "gate" if os.environ.get("KB_PARALLEL_DIR") and "[KB-HARNESS PARALLEL]" in sys.argv[-1] else "no-gate"
+    gate = "gate" if os.environ.get("KB_PARALLEL_DIR") and "[KB-HARNESS PARALLEL]" in SENT else "no-gate"
     time.sleep(6)
     out({"type": "assistant", "message": {"content": [{"type": "text", "text": f"PARALLEL rc={rc} {gate} {why}"}]}})
     out({"type": "result", "subtype": "success", "is_error": False, "result": f"PARALLEL rc={rc} {gate} {why}"})
@@ -90,6 +92,84 @@ if "DISK-PROBE" in PROMPT:
         subprocess.run(f"{script} propose {folder} --why 'made by the UI check'", shell=True, capture_output=True)
     out({"type": "assistant", "message": {"content": [{"type": "text", "text": f"hook exit {r.returncode}"}]}})
     time.sleep(60)
+    sys.exit(0)
+if "AGENT-CHAT" in PROMPT:
+    # Talking to agents: a subagent ("Survey") that started its own ("Deep dive"), each with the files the
+    # real CLI keeps, the real hooks run for the inner one, and stdin read for messages and stop requests.
+    import os
+    import pathlib
+    import select
+    import subprocess
+    import uuid
+
+    sid = str(uuid.uuid4())
+    home = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "fake" / sid / "subagents"
+    home.mkdir(parents=True)
+    hooks = json.loads(sys.argv[sys.argv.index("--settings") + 1])["hooks"]
+    ids = {"survey": "a" + uuid.uuid4().hex[:16], "deep": "a" + uuid.uuid4().hex[:16]}
+
+    def row(who, kind, content, **extra):
+        with open(home / f"agent-{ids[who]}.jsonl", "a") as fh:
+            fh.write(json.dumps({"type": kind, "isSidechain": True, "agentId": ids[who], "sessionId": sid,
+                                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                 "message": {"role": kind, "model": "claude-haiku-5-5", "content": content}, **extra}) + "\n")
+
+    def meta(who, **extra):
+        parent = {"parentAgentId": ids["survey"]} if who == "deep" else {}
+        name = {"survey": "Survey the files", "deep": "Deep dive"}[who]
+        (home / f"agent-{ids[who]}.meta.json").write_text(json.dumps(
+            {"agentType": "general-purpose", "description": name, "toolUseId": f"call-{who}", "model": "haiku", **parent, **extra}))
+
+    def hook(event):
+        given = {"hook_event_name": event, "agent_id": ids["deep"], "tool_name": "Bash", "tool_input": {"command": "x"}}
+        for h in hooks.get(event, []):
+            if "agent_inbox_hook" in h["hooks"][0]["command"]:
+                got = subprocess.run(h["hooks"][0]["command"], shell=True, input=json.dumps(given), capture_output=True, text=True).stdout
+                return json.loads(got) if got.strip() else {}
+        return {}
+
+    def ended(who, status="completed"):
+        out({"type": "system", "subtype": "task_notification", "task_id": ids[who], "tool_use_id": f"call-{who}", "status": status}, 0)
+
+    out({"type": "system", "subtype": "init", "session_id": sid})
+    for who, above in (("survey", ""), ("deep", "call-survey")):
+        name = {"survey": "Survey the files", "deep": "Deep dive"}[who]
+        out({"type": "assistant", "session_id": sid, **({"parent_tool_use_id": above} if above else {}), "message": {"content": [
+            {"type": "tool_use", "id": f"call-{who}", "name": "Agent", "input": {"description": name, "prompt": f"Brief for {name}"}}]}})
+        out({"type": "system", "subtype": "task_started", "task_id": ids[who], "tool_use_id": f"call-{who}", "description": name, "task_type": "local_agent"})
+        row(who, "user", f"Brief for {name} <img src=x onerror=alert(1)>")
+        meta(who)
+    row("deep", "assistant", [{"type": "text", "text": "Reading **the files** now."}])
+    row("deep", "assistant", [{"type": "tool_use", "id": "d1", "name": "Bash", "input": {"command": "wc -l *"}}])
+    row("deep", "user", [{"type": "tool_result", "tool_use_id": "d1", "content": "42 total"}])
+    said, end, why = "", time.time() + 25, "completed"
+    while time.time() < end and not said and why == "completed":
+        if select.select([sys.stdin], [], [], 0.3)[0]:
+            line = sys.stdin.readline()
+            if not line:
+                break
+            msg = json.loads(line)
+            if msg["type"] == "control_request":
+                why = "stopped"
+                ended({v: k for k, v in ids.items()}[msg["request"]["task_id"]], "stopped")
+            else:
+                heard = msg["message"]["content"][0]["text"]
+                out({"type": "assistant", "message": {"content": [{"type": "text", "text": f"LEAD HEARD: {heard}"}]}})
+        elif hook("PreToolUse"):
+            row("deep", "assistant", [{"type": "text", "text": "Pausing here."}])
+            said = hook("SubagentStop").get("reason", "")
+            row("deep", "user", [{"type": "text", "text": f"Stop hook feedback:\n{said}"}], isMeta=True)
+            time.sleep(1)
+            row("deep", "assistant", [{"type": "text", "text": f"HEARD {len(said)} characters. All done."}])
+    if why == "completed":
+        meta("deep", finished=True)
+        ended("deep")
+    time.sleep(1)
+    row("survey", "assistant", [{"type": "text", "text": "Survey report."}])
+    meta("survey", finished=True)
+    ended("survey")
+    out({"type": "assistant", "message": {"content": [{"type": "text", "text": "AGENTS DONE"}]}})
+    out({"type": "result", "subtype": "success", "is_error": False, "result": "AGENTS DONE"})
     sys.exit(0)
 if "SLOW-OPS" in PROMPT:
     # Command-view check: a subagent with one child step, then hold the turn open

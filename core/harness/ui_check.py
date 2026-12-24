@@ -293,7 +293,8 @@ async def main_async(args) -> int:
     password = secrets.token_urlsafe(18)
     make_config(cfg_dir, password)
     port = free_port()
-    env = dict(os.environ, KB_HARNESS_CONFIG_DIR=str(cfg_dir))
+    env = dict(os.environ, KB_HARNESS_CONFIG_DIR=str(cfg_dir),
+               CLAUDE_CONFIG_DIR=str(cfg_dir / "claude"))  # where the stand-in CLI keeps its subagents' chats
     log = open(cfg_dir / "server.log", "w")
     server = subprocess.Popen([sys.executable, "-m", "core.harness.server", "serve", "--host", "127.0.0.1", "--port", str(port)],
                               cwd=str(HERE.parent.parent), env=env, stdout=log, stderr=subprocess.STDOUT)

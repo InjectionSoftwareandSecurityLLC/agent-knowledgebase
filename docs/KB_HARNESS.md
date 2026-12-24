@@ -288,6 +288,17 @@ Change the limits in `config.json` under `maintenance`: `disk_halt_gb`, `disk_wa
 
 **What it doesn't cover:** Claude Code and Antigravity sessions you start in a plain terminal, unless you add `python3 -I <repo>/core/harness/disk_watchdog.py hook` as a pre-tool hook in their own settings. The full rule is in [`host_resources.md`](../core/conventions/host_resources.md).
 
+### 3.6 Talk to Every Agent (`agent_chats.py`)
+When a chat hands work to subagents, and those start their own, you can step in at any layer:
+- **Find it:** the bar over the composer counts the chat's agents and opens them as a tree. *Open its chat* on a subagent's step, or in the Command view, goes straight there.
+- **Write to it while it works.** Its tools pause, your message arrives as a real user turn, and it then finishes its job. The agent above it is told that you stepped in.
+- **Stop it** without stopping the rest of the chat.
+- **Go on after it has finished:** it keeps everything it knew, and you can send its new answer to the main chat.
+- **Add a queued message to a running turn** with *Add now* in the queue, instead of interrupting it.
+- **From a script or by voice:** `kb-tool agents` lists them, with `show`, `tell` and `stop`; the voice assistant has the same four actions.
+
+Works with Claude Code's subagents and with agents started by `kb-tool delegate` on any CLI. Other CLIs' own built-in subagents can't be written to: those CLIs offer no way in.
+
 ---
 
 ## 4. Multi-CLI Adapters, Routing Combos, Quotas & Costs

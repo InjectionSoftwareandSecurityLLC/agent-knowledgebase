@@ -1,0 +1,75 @@
+/* KB// agent chats (agents.js). Beside the page on a wide screen, the whole screen on a phone. */
+.agents-bar { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 860px; min-height: 34px; margin: 0 auto 6px; padding: 4px 12px;
+  background: var(--surface); color: var(--text-soft); border: 1px solid var(--border); border-radius: 8px; font: 13px var(--font-head); text-align: left; cursor: pointer; }
+.agents-bar:hover, .agents-bar:focus-visible { border-color: var(--border-strong); color: var(--text); }
+.agents-bar b { margin-left: auto; color: var(--accent-text); font-weight: 400; }
+.agents-bar i, .ag-state i { flex: none; width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; }
+.agents-bar.live i, .ag-running i { background: var(--ok); border-color: var(--ok); }
+.agent-panel { position: fixed; z-index: 170; top: 0; right: 0; bottom: 0; width: min(560px, 46vw); display: flex; flex-direction: column;
+  background: var(--bg-elev); border-left: 1px solid var(--border-strong); box-shadow: var(--shadow-card); color: var(--text); }
+.agent-panel .hidden, .agent-panel.hidden, .agents-bar.hidden { display: none; }
+.ag-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--border); }
+.ag-trail { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font: 14px var(--font-head); }
+.ag-trail button { padding: 6px 2px; background: none; border: 0; color: var(--link); font: inherit; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.ag-trail button:hover { color: var(--link-hover); text-decoration: underline; }
+.ag-trail [aria-current] { overflow-wrap: anywhere; }
+.ag-sep { color: var(--muted); }
+.ag-close { flex: none; min-width: 44px; min-height: 40px; }
+.ag-info:empty { display: none; }
+.ag-info { flex: none; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.ag-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.ag-line .btn { margin-left: auto; }
+.ag-model { font: 12px var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
+.ag-state { display: inline-flex; align-items: center; gap: 6px; font: 12.5px var(--font-head); color: var(--text-soft); }
+.ag-running { color: var(--ok); }
+.ag-stopped, .ag-failed { color: var(--err); }
+.ag-kids { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ag-kids button { display: inline-flex; gap: 8px; align-items: center; min-height: 34px; padding: 4px 10px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px; font-size: 13px; cursor: pointer; text-align: left; }
+.ag-kids button:hover, .ag-tree button:hover { border-color: var(--border-strong); }
+.ag-body { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.ag-empty { margin: 0; color: var(--text-soft); }
+.ag-tree { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ag-tree li { margin-left: calc(var(--depth) * 20px); }
+.ag-tree li button { width: 100%; min-height: 52px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 8px; text-align: left; font-size: 14px; cursor: pointer; }
+.ag-name { overflow-wrap: anywhere; }
+.ag-sub { display: flex; flex-wrap: wrap; gap: 4px 12px; font: 12px var(--font-mono); color: var(--muted); }
+.ag-msg { min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.ag-msg .code-block, .ag-msg pre, .ag-msg table { max-width: 100%; overflow-x: auto; }
+.ag-who { margin-bottom: 4px; font: 12px var(--font-head); color: var(--muted); }
+.ag-from-you, .ag-from-relay { align-self: flex-end; max-width: 88%; padding: 8px 12px; background: var(--accent-dim); border: 1px solid var(--border-strong); border-radius: 10px; }
+.ag-from-you .ag-who, .ag-from-relay .ag-who { color: var(--accent-text); }
+.ag-from-lead { padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--text-soft); }
+.ag-from-lead summary { cursor: pointer; }
+.ag-mark { text-align: center; font: 12px var(--font-head); color: var(--muted); }
+.ag-step { min-width: 0; border: 1px solid var(--border); border-radius: 6px; font: 12.5px var(--font-mono); color: var(--text-soft); }
+.ag-step summary { display: flex; gap: 10px; align-items: center; min-height: 32px; padding: 4px 10px; cursor: pointer; }
+.ag-step-lbl { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-step-st { flex: none; color: var(--muted); }
+.ag-step-active .ag-step-st { color: var(--ok); }
+.ag-step-error .ag-step-st { color: var(--err); }
+.ag-step pre { margin: 0; padding: 8px 10px; max-height: 260px; overflow: auto; border-top: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ag-form { flex: none; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
+.ag-note { font-size: 12.5px; color: var(--text-soft); }
+.ag-note:not(:empty) { margin-bottom: 6px; }
+.ag-note.bad { color: var(--err); }
+.ag-row { display: flex; gap: 8px; align-items: stretch; }
+.ag-row textarea { flex: 1 1 0; min-width: 0; min-height: 48px; max-height: 30vh; padding: 8px 10px; resize: vertical; background: var(--bg); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: 8px; font: 14px/1.4 var(--font-body); }
+.ag-row textarea::placeholder { color: var(--muted); }
+/* Notices would cover the composer: show them at the top while the panel is open. */
+.agents-open .toast-stack { top: calc(var(--topbar) + 14px); bottom: auto; }
+@media (min-width: 821px) {
+  .agent-panel { top: var(--topbar); }
+  .agents-open .toast-stack { right: calc(min(560px, 46vw) + 16px); }
+}
+@media (min-width: 1100px) {
+  .agents-open .main-area { margin-right: min(560px, 46vw); }
+}
+@media (max-width: 820px) {
+  .agent-panel { width: 100%; border-left: 0; bottom: auto; height: var(--vvh, 100dvh); padding-top: env(safe-area-inset-top); }
+  .agents-bar, .ag-trail button, .ag-kids button, .ag-step summary, .ag-line .btn, .ag-close { min-height: 44px; }
+  .ag-row textarea { font-size: 16px; resize: none; }
+  .ag-tree li { margin-left: calc(var(--depth) * 14px); }
+}

@@ -108,6 +108,11 @@ class SessionStore:
                 conn.execute("ALTER TABLE sessions ADD COLUMN imported INTEGER NOT NULL DEFAULT 0")
             if "archived" not in cols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+            for col in ("parent_session", "parent_agent"):
+                # A finished subagent the user went on talking to (agent_chats.py).
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_source_ext ON sessions(source, external_id)")
 
             mcols = {r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
@@ -150,16 +155,20 @@ class SessionStore:
         mode: str = "edit",
         write_scope: str = "",
         theme: str = "core",
+        parent_session: str = "",
+        parent_agent: str = "",
     ) -> dict:
         sid = secrets.token_hex(8)
         now = utcnow()
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO sessions (id, title, workspace_id, adapter, model, mode, write_scope, status, theme, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?)
+                INSERT INTO sessions (id, title, workspace_id, adapter, model, mode, write_scope, status, theme, created_at, updated_at,
+                                      parent_session, parent_agent)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?)
                 """,
-                (sid, title.strip() or "New chat", workspace_id, adapter, model, mode, write_scope.strip(), theme or "core", now, now),
+                (sid, title.strip() or "New chat", workspace_id, adapter, model, mode, write_scope.strip(), theme or "core", now, now,
+                 parent_session, parent_agent),
             )
         return self.get_session(sid)
 
@@ -169,7 +178,7 @@ class SessionStore:
         include_imported: bool = False,
         include_archived: bool = False,
     ) -> list[dict]:
-        where: list[str] = []
+        where: list[str] = ["parent_session = ''"]  # an agent's own chat is reached through its agent
         if not include_imported:
             where.append("imported = 0")
         if not include_archived:
@@ -181,6 +190,19 @@ class SessionStore:
                 (limit,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def child_sessions(self, sid: str) -> list[dict]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM sessions WHERE parent_session = ? ORDER BY created_at", (sid,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def backend_ids(self, sid: str) -> list[str]:
+        """Every Claude Code session this chat has used, oldest first: each holds its own subagents."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT json_extract(meta_json, '$.backend_sid') AS b, min(id) FROM messages "
+                "WHERE session_id = ? AND role = 'assistant' AND b IS NOT NULL GROUP BY b ORDER BY 2", (sid,)).fetchall()
+        return [str(r[0]) for r in rows if r[0]]
 
     def get_session(self, sid: str) -> dict | None:
         with self._lock, self._connect() as conn:

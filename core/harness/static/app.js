@@ -387,6 +387,7 @@
     isViewVisible: (v) => !!(window.KBDock && window.KBDock.ready && window.KBDock.isVisible(v)),
     // KB Assistant Live (live.js): the chat cycler, new-chat launcher and LiveKit session.
     api: (url, opts) => api(url, opts),
+    markdown: (text) => renderSafeMarkdown(text),
     toast: (msg, kind, ms) => showToast(msg, kind, ms),
     sessions: () => state.sessions.slice(),
     enabledAdapters: () => {
@@ -2029,6 +2030,7 @@
     renderChatUsage();
     renderQueueTray((data.live && data.live.queue) || []);
     connectSessionWs(sid);
+    if (window.KBAgents) window.KBAgents.refresh();
   }
 
   function formatResumeEta(isoStr) {
@@ -2468,6 +2470,7 @@
           : (st === "active" ? `<div class="step-sec-lbl muted">Running… output appears when the step finishes.</div>` : "");
         const acts = [`<button type="button" class="step-act" data-step-act="copy" data-step-key="${escapeHtml(key)}">Copy</button>`];
         if (s.command) acts.push(`<button type="button" class="step-act" data-step-act="term" data-step-key="${escapeHtml(key)}" title="Paste into the terminal without running it">Run in terminal</button>`);
+        if (/^(agent|task)$/i.test(s.name || "")) acts.push(`<button type="button" class="step-act" data-agent-call="${escapeHtml(s.id)}" title="Read this agent's chat and write to it">Open its chat</button>`);
         if (s.path) acts.push(`<button type="button" class="step-act" data-step-act="open" data-step-key="${escapeHtml(key)}">Open file</button>`);
         return `<details class="act-step act-${escapeHtml(st)}" data-step-key="${escapeHtml(key)}" ${isOpen}><summary>${ico}<span class="step-lbl">${escapeHtml(s.label)}</span>${durTxt}</summary>${inputHtml}${outHtml}<div class="step-acts">${acts.join("")}</div></details>`;
       }
@@ -2682,6 +2685,7 @@
           command: d.command || "",
           path: d.path || "",
           output: d.output || "",
+          parent: d.parent || "",
         };
         if (!Array.isArray(state.liveBuf.steps)) state.liveBuf.steps = [];
         const idx = state.liveBuf.steps.findIndex((s) => s.id === step.id);
@@ -2694,8 +2698,11 @@
           state.liveBuf.steps.push(step);
         }
         state.liveBuf.tools.push(step.label);
+        if (/^(agent|task)$/i.test(step.name) && window.KBAgents) window.KBAgents.refresh();
         renderInlineLive();
         if (state.voiceReplyFor === state.currentSessionId && window.HermesVoice && window.HermesVoice.turnStep) window.HermesVoice.turnStep(step);
+      } else if (ev.type === "agent") {
+        if (window.KBAgents) window.KBAgents.refresh();
       } else if (ev.type === "checklist") {
         state.liveBuf.checklist = (ev.data && ev.data.steps) || [];
         renderInlineLive();
@@ -3219,6 +3226,7 @@
       `<div class="queue-list">` + list.map((it, idx) => `
         <div class="queue-item">
           <span class="queue-text" title="${escapeHtml((it.prompt || "").slice(0, 600))}">${idx + 1}. ${escapeHtml((it.prompt || "").slice(0, 280))}</span>
+          <button type="button" class="btn ghost xs q-say-btn" data-qid="${escapeHtml(it.id)}" title="Give it to the agent now, without stopping it" aria-label="Add queued message ${idx + 1} to the running turn">↳<span class="q-force-label"> Add now</span></button>
           <button type="button" class="btn ghost xs q-force-btn" data-qid="${escapeHtml(it.id)}" title="Interrupt current turn and send now" aria-label="Send queued message ${idx + 1} now">⚡<span class="q-force-label"> Send now</span></button>
           <button type="button" class="btn ghost xs q-del-btn" data-qid="${escapeHtml(it.id)}" title="Remove from queue" aria-label="Remove queued message ${idx + 1}">×</button>
         </div>
@@ -3229,6 +3237,16 @@
         try {
           const res = await api(`/api/sessions/${state.currentSessionId}/queue/${b.dataset.qid}`, { method: "DELETE" });
           renderQueueTray(res.queue || []);
+        } catch (ex) { showToast(ex.message, "err"); }
+      };
+    });
+    tray.querySelectorAll(".q-say-btn").forEach((b) => {
+      b.onclick = async () => {
+        if (!state.currentSessionId) return;
+        try {
+          const res = await api(`/api/sessions/${state.currentSessionId}/queue/${b.dataset.qid}/say`, { method: "POST" });
+          renderQueueTray(res.queue || []);
+          showToast("Sent. The agent reads it after its current step.", "ok", 2600);
         } catch (ex) { showToast(ex.message, "err"); }
       };
     });

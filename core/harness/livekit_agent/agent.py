@@ -54,6 +54,8 @@ from .chat_bridge import (
     colab_gpu,
     fire_turn,
     format_colab_reply,
+    agents_command,
+    format_agents_reply,
     list_chats,
     recall_memory,
     rename_chat,
@@ -537,6 +539,28 @@ class HermesAgent(Assistant):
             self._title = clean
         await self._control({"action": "toast", "text": f"Renamed chat to “{clean}”"})
         return f"Renamed chat to '{clean}'."
+
+    @function_tool
+    async def list_agents(self) -> str:
+        """List the agents and subagents working inside the user's harness chats, at every level,
+        with what each is called and whether it is running."""
+        return format_agents_reply("list", await agents_command(self._meta.get("bridge_url", ""), "list"))
+
+    @function_tool
+    async def read_agent(self, agent: str) -> str:
+        """Say what one agent or subagent is doing and what it last said. `agent` is its name or part of it."""
+        return format_agents_reply("show", await agents_command(self._meta.get("bridge_url", ""), "show", agent))
+
+    @function_tool
+    async def message_agent(self, agent: str, message: str) -> str:
+        """Give one named agent or subagent a message from the user, in the user's own words. Use it only
+        when the user asks to tell, ask or correct a particular agent; for the chat itself use send_to_chat."""
+        return format_agents_reply("tell", await agents_command(self._meta.get("bridge_url", ""), "tell", agent, message))
+
+    @function_tool
+    async def stop_agent(self, agent: str) -> str:
+        """Stop one named agent or subagent, leaving the rest of the chat running. Only when the user asks."""
+        return format_agents_reply("stop", await agents_command(self._meta.get("bridge_url", ""), "stop", agent))
 
     @function_tool
     async def recall_kb_and_chats(self, query: str, scope: str = "all") -> str:
