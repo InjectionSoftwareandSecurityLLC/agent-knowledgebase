@@ -90,7 +90,7 @@
 }
 .lv-transcript {
   padding: 10px; max-height: 320px; min-height: 76px; overflow-y: auto;
-  display: flex; flex-direction: column; gap: 8px; scroll-behavior: smooth;
+  display: flex; flex-direction: column; gap: 8px;
 }
 .lv-chat-empty {
   color: var(--muted); font: 12.5px/1.45 var(--font-mono); padding: 8px 4px; text-align: center;

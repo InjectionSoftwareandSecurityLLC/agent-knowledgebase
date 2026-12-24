@@ -1627,7 +1627,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             "/static/settings_ui.js?v=20261221b",
             "/static/file_manage.js?v=20261221a",
             "/static/disk_watch.js?v=20261223b",
-            "/static/agents.js?v=20261224a",
+            "/static/agents.js?v=20261224b",
         ],
     ))
     plugin_registry.add(HarnessPlugin(

@@ -15,6 +15,7 @@
   const url = (rest) => `/api/sessions/${encodeURIComponent(st.sid)}/agents${rest || ""}`;
   const agentUrl = (rest) => url(`/${encodeURIComponent(st.agent)}${rest || ""}`);
   const post = (u, body) => app().api(u, { method: "POST", body: JSON.stringify(body || {}) });
+  const view = () => global.KBReading.view(panel().querySelector(".ag-body"));
   const panel = () => document.getElementById("agent-panel");
   const stateHtml = (s) => `<span class="ag-state ag-${esc(s)}"><i aria-hidden="true"></i>${esc(STATE[s] || s)}</span>`;
 
@@ -111,7 +112,7 @@
     try {
       const res = await post(agentUrl("/message"), { text });
       st.drafts.delete(to);
-      if (st.agent === to) { ta.value = ""; note(res.detail); st.noteWaits = res.delivery === "waiting"; }
+      if (st.agent === to) { ta.value = ""; view().jump(); note(res.detail); st.noteWaits = res.delivery === "waiting"; }
       await refresh(true);
     } catch (ex) { note(ex.message, true); } finally { btn.disabled = false; }
   }
@@ -133,7 +134,7 @@
 
   function treeHtml() {
     if (!st.agents.length) return `<p class="ag-empty">No agents in this chat yet. When the chat hands work to one, it shows up here and you can talk to it.</p>`;
-    return `<ul class="ag-tree">` + st.agents.map((a) => `<li style="--depth:${Math.min(a.depth, 5) - 1}">
+    return `<ul class="ag-tree">` + st.agents.map((a) => `<li data-key="${esc(a.id)}" style="--depth:${Math.min(a.depth, 5) - 1}">
         <button type="button" data-go="${esc(a.id)}"><span class="ag-name">${esc(a.label)}</span>
         <span class="ag-sub">${stateHtml(a.state)}<span>${esc(a.model || a.type)}</span>${a.chat ? "<span>you talked to it</span>" : ""}</span></button></li>`).join("") + `</ul>`;
   }
@@ -166,10 +167,9 @@
         ${a.state === "running" ? '<button type="button" class="btn danger sm" data-act="stop">Stop agent</button>' : ""}
         ${a.chat && a.state !== "running" && answered ? '<button type="button" class="btn ghost sm" data-act="lead">Send its answer to the main chat</button>' : ""}</div>
         ${kids.length ? `<div class="ag-kids">${kids.map((k) => `<button type="button" data-go="${esc(k.id)}">↳ ${esc(k.label)} ${stateHtml(k.state)}</button>`).join("")}</div>` : ""}` : "";
-    const body = el.querySelector(".ag-body");
-    const stick = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
-    body.innerHTML = !st.agent ? treeHtml() : d ? (d.entries.map(entryHtml).join("") || '<p class="ag-empty">Nothing yet. It has only just started.</p>') : '<p class="ag-empty">Loading…</p>';
-    if (st.agent && stick) body.scrollTop = body.scrollHeight;
+    const html = !st.agent ? treeHtml() : d ? (d.entries.map(entryHtml).join("") || '<p class="ag-empty">Nothing yet. It has only just started.</p>') : '<p class="ag-empty">Loading…</p>';
+    const news = !st.agent ? st.agents.length : d ? d.entries.map((e) => (e.text || "").length + e.state).join() : undefined;
+    view().update(() => global.KBReading.patch(el.querySelector(".ag-body"), html), news);
     el.querySelector(".ag-form").classList.toggle("hidden", !a);
     if (a) el.querySelector("textarea").placeholder = a.state === "running" ? "Write to this agent while it works" : "It has finished. Write to go on talking to it";
   }
@@ -205,9 +205,10 @@
     note("");
     const ta = panel().querySelector("textarea");
     ta.value = st.drafts.get(id) || "";
-    panel().querySelector(".ag-body").scrollTop = 0;
+    panel().querySelector(".ag-body").textContent = "";
+    view().reset(!id);  // a chat opens at its newest and follows it; the list of agents just stays
     render();
-    refresh(true).then(() => { const b = panel().querySelector(".ag-body"); if (id) b.scrollTop = b.scrollHeight; });
+    refresh(true);
   }
 
   function open(sid, id) {

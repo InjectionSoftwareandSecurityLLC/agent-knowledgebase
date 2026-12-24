@@ -2252,7 +2252,7 @@
   function renderTranscript() {
     const box = $("#lv-card .lv-transcript");
     if (!box) return;
-    const all = st.past.map((l) => ({ ...l, old: true })).concat(st.lines).filter((l) => l.text.trim()).slice(-40);
+    const all = st.past.map((l) => ({ ...l, old: true })).concat(st.lines).filter((l) => l.text.trim()).map((l, i) => ({ ...l, i })).slice(-40);
     const clr = $("#lv-card .lv-clear");
     if (clr) clr.classList.toggle("hidden", !st.past.length);
     const modeEl = $("#lv-card .lv-chat-mode");
@@ -2274,7 +2274,7 @@
         const body = thinking
           ? `<span class="lv-thinking"><i></i><i></i><i></i> Thinking…</span>`
           : esc(l.text);
-        return `<div class="lv-msg ${isYou ? "you" : "hermes"}${l.old ? " past" : ""}">
+        return `<div data-key="line-${l.i}" class="lv-msg ${isYou ? "you" : "hermes"}${l.old ? " past" : ""}">
           <div class="lv-msg-meta"><b>${isYou ? "YOU" : esc(NAME().toUpperCase())}</b>${camBadge}${routeBadge}</div>
           <div class="lv-msg-body">${body}</div>
         </div>`;
@@ -2282,8 +2282,7 @@
     }
     if (box._html !== html) {
       box._html = html;
-      box.innerHTML = html;
-      box.scrollTop = box.scrollHeight;
+      window.KBReading.view(box).update(() => window.KBReading.patch(box, html), html);
     }
   }
   function renderPreview() {
@@ -2343,6 +2342,7 @@
     // Optimistically show the user's typed message + thinking placeholder in the transcript.
     st.lines = [{ who: "you", text, withCam: !!image_b64 }, { who: "hermes", text: "Thinking…", thinking: true }];
     renderTranscript();
+    { const box = $("#lv-card .lv-transcript"); if (box) window.KBReading.view(box).jump(); }
     try {
       const res = await post("/api/livekit/text", {
         text,
@@ -2363,8 +2363,6 @@
         for (const c of res.cards) addScreenCard(c);
       }
       render();
-      const box = $("#lv-card .lv-transcript");
-      if (box) box.scrollTop = box.scrollHeight;
     } catch (err) {
       st.lines = [];
       toast((err && err.message) || "Couldn't reach KB Assistant", "err");

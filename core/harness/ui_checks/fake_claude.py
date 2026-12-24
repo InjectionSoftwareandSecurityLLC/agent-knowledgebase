@@ -171,6 +171,18 @@ if "AGENT-CHAT" in PROMPT:
     out({"type": "assistant", "message": {"content": [{"type": "text", "text": "AGENTS DONE"}]}})
     out({"type": "result", "subtype": "success", "is_error": False, "result": "AGENTS DONE"})
     sys.exit(0)
+if "SCROLL-LONG" in PROMPT:
+    # Reading-place check: about 12 s of steps with long output, then about 8 s of growing text, so the check
+    # can scroll away and read while both arrive.
+    for i in range(48):
+        out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"s{i}", "name": "Bash", "input": {"command": f"probe {i}"}}]}}, 0.1)
+        text = "\n".join(f"step {i} line {n}" for n in range(40))
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"s{i}", "content": text}]}})
+    parts = [f"Paragraph {i}. " + "It is long enough to wrap on a phone and on a wide screen. " * 4 + "\n\n" for i in range(36)]
+    for part in parts:
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": part}]}}, 0.2)
+    out({"type": "result", "subtype": "success", "is_error": False, "result": "".join(parts)})
+    sys.exit(0)
 if "SLOW-OPS" in PROMPT:
     # Command-view check: a subagent with one child step, then hold the turn open
     # long enough for the Command view to show it live (the check stops it early).

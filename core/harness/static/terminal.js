@@ -44,9 +44,16 @@
       this.parseState = "NORMAL"; // NORMAL | ESC | CSI | OSC | CHARSET
       this.escBuf = "";
       this.renderScheduled = false;
+      this.news = 0;
+      this.dropped = 0;    // lines gone from the top of the buffer since the last clear
+      this.from = 0;       // the first line on screen, counted from the last clear
 
       this._buildDOM();
       this._bindEvents();
+      this.view = global.KBReading.view(this.screen, {
+        more: () => this.waiting && (this._render(true), true),  // reading on past what was on screen: add what follows it
+        followed: () => { if (this.waiting) this._scheduleRender(); },
+      });
     }
 
     _buildDOM() {
@@ -128,6 +135,7 @@
     send(data) {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.ws.send(JSON.stringify({ type: "input", data }));
+        this.view.jump();  // typing goes to the prompt, as in any terminal
       }
     }
 
@@ -145,6 +153,9 @@
       this.parseState = "NORMAL";
       this.escBuf = "";
       this.screen.innerHTML = "";
+      this.dropped = this.from = 0;
+      this.waiting = false;
+      this.view.reset();
     }
 
     focus() {
@@ -218,9 +229,11 @@
 
     _ensureLine(idx) {
       while (this.lines.length <= idx) this.lines.push([]);
-      if (this.lines.length > 1000) {
-        const drop = this.lines.length - 1000;
+      const most = this.view.following ? 1000 : 5000;  // someone reading back keeps what they are reading
+      if (this.lines.length > most) {
+        const drop = this.lines.length - most;
         this.lines.splice(0, drop);
+        this.dropped += drop;
         this.curLine = Math.max(0, this.curLine - drop);
       }
     }
@@ -280,6 +293,7 @@
             this.lines = [[]];
             this.curLine = 0;
             this.curCol = 0;
+            this.from = this.dropped;
           } else if (mode === 0) {
             this._ensureLine(this.curLine);
             this.lines[this.curLine].length = Math.min(this.lines[this.curLine].length, this.curCol);
@@ -382,6 +396,7 @@
           this._putChar(ch);
         }
       }
+      this.news += 1;
       this._scheduleRender();
     }
 
@@ -420,19 +435,32 @@
       return html;
     }
 
-    _render() {
-      const start = Math.max(0, this.lines.length - 400);
+    // While someone reads back, the screen stays as it is and only the button says there is more; `on` adds what came
+    // since below it.
+    _render(on = false) {
+      if (!on && (!this.view.following || this.view.selecting())) {
+        this.waiting = true;
+        this.view.update(() => {}, this.news);
+        return;
+      }
+      this.waiting = false;
+      if (!on) this.from = this.dropped + Math.max(0, this.lines.length - 400);
+      const start = Math.max(0, this.from - this.dropped);
       const out = [];
       for (let i = start; i < this.lines.length; i++) {
         out.push(this._renderRow(this.lines[i], i === this.curLine));
       }
-      this.screen.innerHTML = out.join("\n");
-      this.screen.scrollTop = this.screen.scrollHeight;
+      const top = this.screen.scrollTop;
+      this.view.update(() => {
+        this.screen.innerHTML = out.join("\n");
+        if (on) this.screen.scrollTop = top;
+      }, this.news);
     }
 
     _bindEvents() {
       this.screen.addEventListener("keydown", (e) => {
         if (!this.connected) return;
+        if (e.key === "PageUp" || e.key === "PageDown") return;  // the browser scrolls
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c" && window.getSelection().toString()) {
           return;
         }
@@ -486,6 +514,7 @@
 
       // Tap anywhere on terminal output on mobile (without selecting text) to focus the input
       this.screen.addEventListener("click", () => {
+        if (this.waiting) this._scheduleRender();  // the click may have ended a selection
         if (!isTouch()) return;
         const sel = window.getSelection && window.getSelection().toString();
         if (!sel) this.mobileInput.focus();

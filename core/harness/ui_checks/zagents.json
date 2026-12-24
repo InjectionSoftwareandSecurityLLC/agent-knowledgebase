@@ -1,7 +1,7 @@
 [
  {
   "name": "agents: open Chat and start a turn with an agent inside an agent",
-  "eval": "(KBDock.applyPreset('Chat'), KBDock.show('chat'), window.KBMobileNav?.setChatOpen?.(true), (() => { const t = document.getElementById('chat-input'); t.value = 'AGENT-CHAT look around'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })())"
+  "eval": "(KBDock.applyPreset('Chat'), KBDock.show('chat'), window.KBMobileNav?.setChatOpen?.(true), await KBApp.createSession(), (() => { const t = document.getElementById('chat-input'); t.value = 'AGENT-CHAT look around'; t.dispatchEvent(new Event('input', {bubbles: true})); document.getElementById('chat-form').requestSubmit(); return true; })())"
  },
  {
   "name": "agents: the bar counts both layers",

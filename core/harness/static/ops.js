@@ -14,7 +14,7 @@
  */
 (function (global) {
   "use strict";
-  const st = { data: null, timer: 0, open: new Set(["steps", "procs"]), showOther: false, termed: new Map(), busy: false, built: false };
+  const st = { data: null, timer: 0, open: new Set(["steps", "procs"]), showOther: false, shown: [], termed: new Map(), busy: false, built: false };
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const app = () => global.KBApp || {};
   const el = () => document.getElementById("tab-ops");
@@ -55,8 +55,8 @@
     const hasMore = s.detail || s.output;
     const what = stepWhat(s), chips = agentChips(s);
     const head = `${stateIco(s.state)}<span class="ops-step-lbl">${esc(s.label)}</span>${chips}${typeof s.duration === "number" ? `<span class="ops-dim">${s.duration.toFixed(1)}s</span>` : ""}${what ? `<span class="ops-step-sub">${what}</span>` : ""}`;
-    if (!hasMore) return `<div class="ops-step">${head}</div>`;
     const k = `${key}:${s.id}`;
+    if (!hasMore) return `<div class="ops-step" data-key="${esc(k)}">${head}</div>`;
     return `<details class="ops-step" data-key="${esc(k)}" ${st.open.has(k) ? "open" : ""}><summary>${head}</summary>
       ${s.detail ? `<pre class="ops-pre">${esc(s.detail)}</pre>` : ""}${s.output ? `<pre class="ops-pre out">${esc(s.output)}</pre>` : ""}</details>`;
   }
@@ -65,7 +65,7 @@
     const termedAt = st.termed.get(node.pid);
     const forceBtn = termedAt && Date.now() - termedAt > 2500
       ? `<button type="button" class="ops-btn danger" data-act="kill" data-pid="${node.pid}" data-force="1" title="SIGKILL">Force</button>` : "";
-    const row = `<div class="ops-proc" style="--d:${depth}">
+    const row = `<div class="ops-proc" data-key="pid-${node.pid}" style="--d:${depth}">
         <span class="ops-pid">${node.pid}</span>
         <div class="ops-proc-main"><code class="ops-cmd">${esc(node.command)}</code>${node.cwd ? `<div class="ops-cwd">in ${esc(node.cwd)}</div>` : ""}</div>
         <span class="ops-dim">${node.cpu.toFixed(0)}% · ${node.rss_mb}MB · ${fmtDur(node.elapsed)}</span>
@@ -85,18 +85,18 @@
     const now = (t.current_text || "").trim();
     const tok = t.usage && (t.usage.total_tokens || ((t.usage.input_tokens || 0) + (t.usage.output_tokens || 0)));
     const where = t.workspace_path || t.workspace || "";
-    const subHtml = subs.map((a) => `<div class="ops-sub ${a.state === "active" ? "live" : ""}">
+    const subHtml = subs.map((a) => `<div class="ops-sub ${a.state === "active" ? "live" : ""}" data-key="${esc(`${key}:sub:${a.id}`)}">
         <div class="ops-sub-head">${stateIco(a.state)}<span class="ops-step-lbl">${esc(a.label)}</span>${agentChips(Object.assign({ name: "agent" }, a))}<span class="ops-dim">${(a.steps || []).length} steps</span><button type="button" class="ops-btn" data-agent-call="${esc(a.id)}" data-agent-sid="${esc(key)}">Open its chat</button></div>
         ${(a.steps || []).slice(-12).map((s) => stepRow(s, `${key}:${a.id}`)).join("")}
         ${a.output ? `<details class="ops-step" data-key="${esc(key + ":" + a.id + ":out")}" ${st.open.has(key + ":" + a.id + ":out") ? "open" : ""}><summary><span class="ops-ico ok">↳</span><span class="ops-step-lbl">Result</span></summary><pre class="ops-pre out">${esc(a.output)}</pre></details>` : ""}
       </div>`).join("");
-    return `<article class="ops-card" data-sid="${esc(key)}">
+    return `<article class="ops-card" data-key="card:${esc(key)}" data-sid="${esc(key)}">
       <header class="ops-card-head">
-        <div class="ops-card-title"><span class="ops-live" aria-hidden="true"></span><b>${esc(t.title)}</b>
+        <div class="ops-card-title">${t.over ? "" : '<span class="ops-live" aria-hidden="true"></span>'}<b>${esc(t.title)}</b>${t.over ? '<span class="ops-chip">Finished</span>' : ""}
           <span class="ops-chip">${esc(t.adapter)}${t.model ? " / " + esc(t.model) : ""}</span><span class="ops-chip dim">${esc(t.workspace_name || t.workspace)}</span>${t.mode ? `<span class="ops-chip dim">${esc(t.mode)}</span>` : ""}</div>
         <div class="ops-card-acts">
           <button type="button" class="ops-btn" data-act="open" data-sid="${esc(key)}">Open chat</button>
-          <button type="button" class="ops-btn danger" data-act="stop" data-sid="${esc(key)}">Stop turn</button>
+          ${t.over ? "" : `<button type="button" class="ops-btn danger" data-act="stop" data-sid="${esc(key)}">Stop turn</button>`}
         </div>
       </header>
       <div class="ops-meta"><span>${fmtDur(t.elapsed)}</span><span>${steps.length} steps</span>${subs.length ? `<span>${subs.length} subagent${subs.length === 1 ? "" : "s"}${subActive ? ` · ${subActive} live` : ""}</span>` : ""}${tok ? `<span>${tok >= 1000 ? (tok / 1000).toFixed(1) + "k" : tok} tok</span>` : ""}<span class="ops-status">${esc(t.status || "")}</span></div>
@@ -118,11 +118,40 @@
       ${section(`${key}:procs`, "PROCESSES", countProcs(t.process), t.process ? procRows(t.process, 0) : '<div class="ops-dim">No live process (finished, or this adapter runs in-process).</div>')}
     </article>`;
   }
+  // The page and each list in it scroll on their own, and each keeps its reader's place. Steps come newest first.
+  const inner = () => [...el().querySelectorAll(".ops-sec-body")].map((box) => {
+    const steps = box.parentElement.dataset.key.endsWith(":steps");
+    return { steps, sid: box.closest(".ops-card").dataset.sid, view: global.KBReading.view(box, { newest: "start", stay: !steps }) };
+  });
+  const view = () => global.KBReading.view(el(), {
+    newest: "start",
+    slot: (s) => el().querySelector(".ops").prepend(s),
+    jumped: () => { inner().forEach((x) => x.view.jump()); render(); },
+  });
+  const reading = () => !view().following || inner().some((x) => x.steps && !x.view.following);
+  const turnsNow = () => (st.data && st.data.turns) || [];
+  // What counts as something new: a turn, a step, a step's result.
+  const last = (x) => { const s = (x.steps || []).slice(-1)[0]; return s ? `${s.id}/${s.state}` : ""; };
+  const newsOf = (t) => [t.session_id, last(t), ...(t.subagents || []).map((a) => `${a.state} ${last(a)}`)].join();
+
   function render() {
-    const root = el();
-    if (!root) return;
+    if (!el()) return;
     build();
-    const d = st.data;
+    // A turn that ends while someone is reading its card stays, marked as finished, until they go back to the top.
+    const live = turnsNow(), gone = st.shown.filter((t) => !live.some((x) => x.session_id === t.session_id));
+    const over = !reading() ? [] : gone.map((t) => Object.assign({}, t, { over: true, process: null, claims: [] }));
+    const places = new Map(st.shown.map((t, i) => [t.session_id, i]));
+    const at = (t) => (places.has(t.session_id) ? places.get(t.session_id) : places.size);
+    st.shown = over.length ? live.concat(over).sort((a, b) => at(a) - at(b)) : live;
+    const all = inner().reduce((next, x) => () => {
+      const t = x.steps && st.shown.find((s) => s.session_id === x.sid);
+      x.view.update(next, t ? last(t) : undefined);
+    }, draw);
+    view().update(all, live.map(newsOf).join(" "));
+    inner();
+  }
+  function draw() {
+    const root = el(), d = st.data;
     const turns = (d && d.turns) || [], other = (d && d.other) || [];
     const subs = turns.reduce((n, t) => n + (t.subagents || []).length, 0);
     const procs = turns.reduce((n, t) => n + countProcs(t.process), 0) + other.reduce((n, o) => n + countProcs(o), 0);
@@ -133,11 +162,11 @@
       + `<span class="ops-stat${procs ? " active" : ""}"><b>${procs}</b> proc${procs === 1 ? "" : "s"}</span>`
       + (held ? `<span class="ops-stat active"><b>${held}</b> held</span>` : "");
     const list = root.querySelector(".ops-list");
-    list.innerHTML = turns.length ? turns.map(turnCard).join("")
-      : `<div class="ops-empty"><div class="ops-empty-glyph" aria-hidden="true">◎</div><div class="ops-empty-title">No agents running</div><div class="ops-dim">Start a task in Chat to watch its live steps, subagents, and processes here.</div></div>`;
+    global.KBReading.patch(list, st.shown.length ? st.shown.map(turnCard).join("")
+      : `<div class="ops-empty"><div class="ops-empty-glyph" aria-hidden="true">◎</div><div class="ops-empty-title">No agents running</div><div class="ops-dim">Start a task in Chat to watch its live steps, subagents, and processes here.</div></div>`);
     const ot = root.querySelector(".ops-other");
     ot.classList.toggle("hidden", !st.showOther);
-    ot.innerHTML = st.showOther ? `<h3>Other harness processes</h3>${other.length ? other.map((o) => procRows(o, 0)).join("") : '<div class="ops-dim">None running.</div>'}` : "";
+    global.KBReading.patch(ot, st.showOther ? `<h3>Other harness processes</h3>${other.length ? other.map((o) => procRows(o, 0)).join("") : '<div class="ops-dim">None running.</div>'}` : "");
     root.querySelector(".ops-other-toggle").setAttribute("aria-pressed", st.showOther ? "true" : "false");
     badge(turns.length);
   }

@@ -35,7 +35,6 @@
     lastTsFeedback: null,
     lastSvcFeedback: null,
     sessionFilter: "",
-    pinnedBottom: true,
     resumeQueue: [],
     currentAutoResume: null,
   };
@@ -613,7 +612,10 @@
 
   function renderInteractiveSystemCards(containerId, sys) {
     const box = $(containerId);
-    if (!box) return;
+    if (box) window.KBReading.keep(box, () => drawSystemCards(containerId, box, sys));
+  }
+
+  function drawSystemCards(containerId, box, sys) {
     const ts = (sys && sys.tailscale) || {};
     const allowUsers = ((state.config && state.config.auth && state.config.auth.allowed_tailscale_users) || []).join(", ");
 
@@ -1629,9 +1631,10 @@
       $("auto-rec-title").textContent = `${label} via ${harness}${usage}`;
       $("auto-rec-reason").textContent = rec.reason || "";
     }
-    renderModelCatalog();
-    renderQuotaBoardInto("quota-windows-grid");
-    renderQuotaBoardInto("settings-quota-summary");
+    // These refresh every 30 seconds, perhaps while someone reads them.
+    const keep = (id, draw) => $(id) && window.KBReading.keep($(id), draw);
+    keep("model-catalog-grid", renderModelCatalog);
+    for (const id of ["quota-windows-grid", "settings-quota-summary"]) keep(id, () => renderQuotaBoardInto(id));
   }
 
   function updateComposerPills() {
@@ -1882,6 +1885,10 @@
 
   function renderSessionList() {
     document.dispatchEvent(new CustomEvent("kb:sessions"));  // live.js keeps its chat cycler in sync
+    window.KBReading.keep($("session-list"), drawSessionList);
+  }
+
+  function drawSessionList() {
     const list = $("session-list");
     list.innerHTML = "";
     const q = state.sessionFilter.trim().toLowerCase();
@@ -1896,6 +1903,7 @@
     for (const s of visible) {
       const row = document.createElement("div");
       row.className = "sess-row";
+      row.dataset.key = s.id;
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "sess-item" + (s.id === state.currentSessionId ? " active" : "");
@@ -2193,14 +2201,15 @@
     });
   }
 
-  function scrollChatToBottom(force = false) {
-    const box = $("chat-messages");
-    if (!box) return;
-    if (force || state.pinnedBottom) {
-      box.scrollTop = box.scrollHeight;
-      $("scroll-bottom-btn").classList.add("hidden");
-    }
+  // The chat follows the newest message only while the reader is there (reading.js).
+  function chatView() {
+    return window.KBReading.view($("chat-messages"), {
+      button: $("scroll-bottom-btn"), always: true,
+      jumped: () => { const log = document.querySelector("#inline-live-msg .activity-list"); if (log) window.KBReading.view(log).jump(); },
+    });
   }
+  let chatNews = 0;  // counts what arrived, so the jump button can say there is something new
+  const updateChat = (draw, isNews = true) => chatView().update(draw, isNews ? ++chatNews : chatNews);
 
   function renderMessages(messages) {
     const box = $("chat-messages");
@@ -2246,9 +2255,8 @@
       return;
     }
     box.innerHTML = "";
-    for (const m of messages) appendMessageEl(m, false);
-    state.pinnedBottom = true;
-    scrollChatToBottom(true);
+    for (const m of messages) appendMessageEl(m);
+    chatView().jump();
   }
 
   function gateNoteHtml(gate) {
@@ -2259,7 +2267,7 @@
     return `<div class="alert msg-gate ${gate.ok ? "ok" : "err"}">KB auto-gate: ${gate.ok ? "PASS" : "ERRORS FOUND"} — ${escapeHtml(detail)}</div>`;
   }
 
-  function appendMessageEl(m, autoScroll = true) {
+  function appendMessageEl(m) {
     const box = $("chat-messages");
     const empty = box.querySelector(".empty-state");
     if (empty) empty.remove();
@@ -2324,7 +2332,40 @@
 
     if (liveEl) box.insertBefore(el, liveEl);
     else box.appendChild(el);
-    if (autoScroll) scrollChatToBottom();
+    return el;
+  }
+
+  // The finished reply takes the place of the live one. Whoever is reading the live one stays on the same line:
+  // same paragraph, same step, and the work log stays open if it is on screen.
+  function finishLive(message) {
+    updateChat(() => {
+      const live = $("inline-live-msg"), box = $("chat-messages").getBoundingClientRect();
+      const pairs = [];
+      const log = live && live.querySelector(".activity-drawer"), logAt = log && log.getBoundingClientRect();
+      const reading = !chatView().following && live;
+      const el = appendMessageEl(message);
+      if (reading) {
+        const now = el.querySelector(".activity-drawer");
+        if (log && now) {
+          pairs.push([log, now]);
+          if (log.open && logAt.bottom > box.top && logAt.top < box.bottom) {
+            now.open = true;
+            const inner = (d) => [d.querySelector(".activity-list"), ...d.querySelectorAll(".step-detail")];
+            const to = inner(now);
+            inner(log).forEach((from, i) => { if (from && to[i]) to[i].scrollTop = from.scrollTop; });
+          }
+        }
+        pairs.push([live.querySelector("#live-text"), el.querySelector(":scope > .msg-md")], [live, el]);
+      }
+      removeInlineLiveEl();
+      return (gone) => {
+        const pair = pairs.find(([from, to]) => from && to && from.contains(gone));
+        if (!pair) return null;
+        const path = [];
+        for (let n = gone; n !== pair[0]; n = n.parentElement) path.unshift([...n.parentElement.children].indexOf(n));
+        return pair[0] === live && path.length ? null : path.reduce((n, i) => n && n.children[i], pair[1]);
+      };
+    });
   }
 
   function fmtElapsed(sec) {
@@ -2474,7 +2515,7 @@
         if (s.path) acts.push(`<button type="button" class="step-act" data-step-act="open" data-step-key="${escapeHtml(key)}">Open file</button>`);
         return `<details class="act-step act-${escapeHtml(st)}" data-step-key="${escapeHtml(key)}" ${isOpen}><summary>${ico}<span class="step-lbl">${escapeHtml(s.label)}</span>${durTxt}</summary>${inputHtml}${outHtml}<div class="step-acts">${acts.join("")}</div></details>`;
       }
-      return `<div class="act-step act-${escapeHtml(st)}"><div class="act-step-line">${ico}<span class="step-lbl">${escapeHtml(s.label)}</span>${durTxt}</div></div>`;
+      return `<div class="act-step act-${escapeHtml(st)}" data-step-key="${escapeHtml(String(s.id || s.label))}"><div class="act-step-line">${ico}<span class="step-lbl">${escapeHtml(s.label)}</span>${durTxt}</div></div>`;
     }
   }
 
@@ -2533,7 +2574,11 @@
     if (el) el.remove();
   }
 
-  function renderInlineLive() {
+  function renderInlineLive(isNews = true) {
+    updateChat(drawInlineLive, isNews);
+  }
+
+  function drawInlineLive() {
     ensureInlineLiveEl();
     startLiveTimer();
     const b = state.liveBuf;
@@ -2547,9 +2592,16 @@
 
     const actEl = $("live-activity");
     if (actEl) {
-      actEl.innerHTML = renderActivityDrawer(b.steps, b.tools, b.checklist, b.usage, null, true, b.narration);
+      const { view, patch } = window.KBReading;
+      const draw = () => patch(actEl, renderActivityDrawer(b.steps, b.tools, b.checklist, b.usage, null, true, b.narration));
       const list = actEl.querySelector(".activity-list");
-      if (list) list.scrollTop = list.scrollHeight;
+      const steps = b.steps || [];
+      if (list) view(list).update(draw, `${steps.length}/${steps.filter((s) => s.state !== "active").length}/${(b.narration || []).length}`);
+      else {
+        draw();
+        const made = actEl.querySelector(".activity-list");
+        if (made) view(made).jump();
+      }
     }
 
     const thWrap = $("live-thinking-wrap");
@@ -2557,7 +2609,7 @@
     if (thWrap && thEl) {
       if (b.thinking) {
         thWrap.classList.remove("hidden");
-        thEl.textContent = b.thinking;
+        window.KBReading.patch(thEl, escapeHtml(b.thinking));
       } else {
         thWrap.classList.add("hidden");
       }
@@ -2566,17 +2618,16 @@
     if (txtEl) {
       const latestStep = (b.steps && b.steps.length) ? b.steps[b.steps.length - 1].label : "";
       const cur = b.seg != null ? b.seg : b.text;
-      txtEl.innerHTML = cur && cur.trim()
+      window.KBReading.patch(txtEl, cur && cur.trim()
         ? `${renderSafeMarkdown(cur)}<span class="stream-cursor" aria-hidden="true"></span>`
-        : `<span class="muted small"><span class="spinner" style="width:12px;height:12px;vertical-align:-2px;margin-right:6px"></span> ${escapeHtml(latestStep || "Thinking...")}</span>`;
+        : `<span class="muted small"><span class="spinner" style="width:12px;height:12px;vertical-align:-2px;margin-right:6px"></span> ${escapeHtml(latestStep || "Thinking...")}</span>`);
     }
-    scrollChatToBottom();
   }
 
   function applyLiveState(live) {
     if (!live || !live.running || !live.buffer) {
       state.isStreaming = false;
-      removeInlineLiveEl();
+      updateChat(removeInlineLiveEl, false);
       updateSendButtonState();
       return;
     }
@@ -2611,7 +2662,16 @@
     }
   }
 
-  function connectSessionWs(sid) {
+  // After a dropped connection: the messages that came while it was down.
+  async function fetchMissed(sid) {
+    const data = await api(`/api/sessions/${sid}`).catch(() => null);
+    if (!data || state.currentSessionId !== sid) return;
+    const shown = new Set([...$("chat-messages").querySelectorAll("[data-message-id]")].map((n) => n.dataset.messageId));
+    const missed = (data.messages || []).filter((m) => m.id != null && !shown.has(String(m.id)));
+    if (missed.length) updateChat(() => { missed.forEach(appendMessageEl); });
+  }
+
+  function connectSessionWs(sid, again = false) {
     if (state.wsPing) { clearInterval(state.wsPing); state.wsPing = null; }
     if (state.wsReconnect) { clearTimeout(state.wsReconnect); state.wsReconnect = null; }
     if (state.ws) { try { state.ws.close(); } catch (_) {} state.ws = null; }
@@ -2628,7 +2688,7 @@
       if (state.wsPing) { clearInterval(state.wsPing); state.wsPing = null; }
       if (state.currentSessionId === sid) {
         state.wsReconnect = setTimeout(() => {
-          if (state.currentSessionId === sid) connectSessionWs(sid);
+          if (state.currentSessionId === sid) connectSessionWs(sid, true);
         }, 2500);
       }
     };
@@ -2640,12 +2700,13 @@
 
       if (ev.type === "sync") {
         applyLiveState(ev.live);
+        if (again) fetchMissed(sid);
       } else if (ev.type === "user_message") {
-        appendMessageEl(ev.message);
+        updateChat(() => { appendMessageEl(ev.message); });
       } else if (ev.type === "queued") {
         state.isStreaming = true;
         state.liveBuf.status = "queued (waiting for another chat's write scope)";
-        renderInlineLive();
+        renderInlineLive(false);
         updateSendButtonState();
       } else if (ev.type === "turn_start") {
         state.isStreaming = true;
@@ -2708,10 +2769,10 @@
         renderInlineLive();
       } else if (ev.type === "usage") {
         state.liveBuf.usage = ev.data || {};
-        renderInlineLive();
+        renderInlineLive(false);
       } else if (ev.type === "status") {
         state.liveBuf.status = ev.text || "working";
-        renderInlineLive();
+        renderInlineLive(false);
       } else if (ev.type === "provider_busy") {
         // Provider overloaded (503/529): the server retries in-turn, then cools down briefly.
         const d = ev.data || {};
@@ -2759,12 +2820,10 @@
         // The check finishes after the reply is on screen: add its line to that reply.
         const el = document.querySelector(`#chat-messages .msg[data-message-id="${Number(ev.message_id)}"]`);
         if (el && !el.querySelector(".msg-gate")) {
-          el.insertAdjacentHTML("beforeend", gateNoteHtml(ev.data || {}));
-          if (state.pinnedBottom) scrollChatToBottom();
+          updateChat(() => { el.insertAdjacentHTML("beforeend", gateNoteHtml(ev.data || {})); }, false);
         }
       } else if (ev.type === "assistant_message") {
-        removeInlineLiveEl();
-        appendMessageEl(ev.message);
+        finishLive(ev.message);
         {
           const u = (ev.message && ev.message.meta && ev.message.meta.usage) || {};
           const c = state.chatUsage = Object.assign({}, state.chatUsage);
@@ -2788,7 +2847,7 @@
           if (window.HermesVoice.cancelTurn) window.HermesVoice.cancelTurn(); else window.HermesVoice.setThinking(false);
         }
         state.isStreaming = false;
-        removeInlineLiveEl();
+        updateChat(removeInlineLiveEl, false);
         updateSendButtonState();
         refreshGitOnly().catch(() => {});
         refreshSessionListOnly().catch(() => {});
@@ -3081,44 +3140,15 @@
     $("ctrl-mode").onchange = syncCurrentSessionSettings;
     $("ctrl-scope").onchange = syncCurrentSessionSettings;
 
-    // Scroll pin detection + jump-to-bottom button
-    const msgBox = $("chat-messages");
-    msgBox.addEventListener("scroll", () => {
-      if (!msgBox.clientHeight || state.chatRestoring) return;  // hidden pane or our own restore
-      const dist = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight;
-      state.pinnedBottom = dist < 80;
-      state.chatFromBottom = dist;
-      $("scroll-bottom-btn").classList.toggle("hidden", state.pinnedBottom);
-    });
-    // Hiding the chat (another tab on a phone, a dock move, the keyboard) resets or squeezes the
-    // scroll box. Whenever it gets a size again, put the reader back where they were: at the
-    // newest message if they were following it, otherwise at the same distance from the bottom.
-    const restoreChatScroll = () => {
-      if (!msgBox.clientHeight) return;
-      state.chatRestoring = true;
-      const top = state.pinnedBottom !== false ? msgBox.scrollHeight
-        : Math.max(0, msgBox.scrollHeight - msgBox.clientHeight - (state.chatFromBottom || 0));
-      msgBox.scrollTo({ top, behavior: "instant" }); // jump, don't slide through the history
-      requestAnimationFrame(() => { state.chatRestoring = false; });
-    };
-    if (window.ResizeObserver) new ResizeObserver(restoreChatScroll).observe(msgBox);
-    // A hide-and-show inside one frame never reaches the ResizeObserver but still resets the
-    // box, so also restore after every dock layout change.
-    window.addEventListener("dock:layout", () => requestAnimationFrame(restoreChatScroll));
-    $("scroll-bottom-btn").onclick = () => {
-      state.pinnedBottom = true;
-      scrollChatToBottom(true);
-    };
+    // Hiding the chat (another tab on a phone, a dock move, the keyboard) resets or squeezes its scroll box; the view
+    // puts the reader back when it gets a size again. A hide-and-show inside one frame gives no resize, so ask then too.
+    chatView();
+    window.addEventListener("dock:layout", () => requestAnimationFrame(() => chatView().restore()));
 
     // Auto-growing textarea + ergonomic Enter behavior
     const ta = $("chat-input");
     ta.addEventListener("input", () => {
       autoResizeComposer(); // the slash menu is tab completion now (complete.js)
-    });
-    ta.addEventListener("focus", () => {
-      if (window.innerWidth <= 820) {
-        setTimeout(() => scrollChatToBottom(), 220);
-      }
     });
     ta.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
@@ -3162,7 +3192,7 @@
       ta.value = "";
       autoResizeComposer();
       state.isStreaming = true;
-      state.pinnedBottom = true;
+      chatView().jump();
       updateSendButtonState();
       if (wasRunning) {
         showToast("Interrupting current turn & sending...", "info", 2400);
@@ -3746,14 +3776,16 @@
       const c = s.counts || {};
       const openN = (c.open || 0) + (c.doing || 0) + (c.waiting || 0);
       const closed = /^(done|parked)/i.test(s.title) && filter === "all";
-      return `<details class="tb-sec lvl-${s.level}" data-sec="${i}"${closed ? "" : " open"}>
+      return `<details class="tb-sec lvl-${s.level}" data-key="${escapeHtml(s.title)}" data-sec="${i}"${closed ? "" : " open"}>
         <summary><span class="tb-sec-title">${s.title_html}</span><span class="tb-sec-count">${openN ? `${openN} open` : ""}${c.done ? `${openN ? " · " : ""}${c.done} done` : ""}</span></summary>
         ${s.intro_html ? `<p class="tb-intro">${s.intro_html}</p>` : ""}
         <div class="tb-cards">${s.items.map(card).join("")}</div></details>`;
     }).join("");
     box.classList.add("task-board");
-    box.innerHTML = chips + secs;
-    applyTaskFilter(box, filter);
+    window.KBReading.keep(box, () => {
+      window.KBReading.patch(box, chips + secs);
+      applyTaskFilter(box, filter);
+    });
     box.querySelectorAll(".tb-chip").forEach((b) => b.onclick = () => {
       state.taskFilter = b.dataset.filter;
       box.querySelectorAll(".tb-chip").forEach((x) => x.classList.toggle("active", x === b));
