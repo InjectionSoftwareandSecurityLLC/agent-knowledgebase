@@ -5,8 +5,10 @@ bridge URL (always 127.0.0.1) in the job metadata. The token is only ever sent t
 URL. The bridge streams NDJSON events: {"type": "ack"|"reply"|"error"|"working", "text": ...}.
 """
 import base64
+import copy
 import json
 import os
+import time
 from collections.abc import AsyncIterator
 from urllib.parse import urlsplit
 
@@ -21,6 +23,8 @@ COLAB_PATH = "/api/livekit/bridge/colab"
 RECALL_PATH = "/api/livekit/bridge/recall"
 RECORD_VOICE_PATH = "/api/livekit/bridge/record_voice"
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+CHATS_CACHE_TTL_S = 4.0
+_CHATS_CACHE: dict[tuple[str, str], tuple[float, list[dict]]] = {}
 
 
 def is_loopback_url(url: str) -> bool:
@@ -144,14 +148,22 @@ async def list_chats(bridge_url: str) -> list[dict]:
     token = os.environ.get(TOKEN_ENV, "")
     if not token or not is_loopback_url(bridge_url):
         return []
+    key = (bridge_url.rstrip("/"), token)
+    hit = _CHATS_CACHE.get(key)
+    if hit is not None and time.monotonic() - hit[0] < CHATS_CACHE_TTL_S:
+        return copy.deepcopy(hit[1])
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(8.0), verify=False) as client:
             resp = await client.get(bridge_url.rstrip("/") + CHATS_PATH, headers={"X-KB-Bridge": token})
-        data = resp.json() if resp.status_code == 200 else {}
+        if resp.status_code != 200:
+            return []
+        data = resp.json()
     except (httpx.HTTPError, ValueError):
         return []
     chats = data.get("chats") if isinstance(data, dict) else None
-    return [c for c in chats or [] if isinstance(c, dict) and c.get("id")]
+    cleaned = [c for c in chats or [] if isinstance(c, dict) and c.get("id")]
+    _CHATS_CACHE[key] = (time.monotonic(), copy.deepcopy(cleaned))
+    return cleaned
 
 
 async def colab_gpu(

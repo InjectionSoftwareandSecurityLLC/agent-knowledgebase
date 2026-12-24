@@ -31,6 +31,8 @@ import os
 import random
 import time
 
+os.environ.setdefault("TQDM_DISABLE", "1")
+
 from livekit import agents, rtc
 from livekit.agents import (
     Agent,
@@ -91,6 +93,8 @@ def _prewarm(proc) -> None:
                 and custom_voice.active_engine() in custom_voice.MLX_ENGINES
             ):
                 custom_voice.preload()
+                for phrase in (*ACKS, *FILLERS):
+                    custom_voice.prewarm_phrase(phrase)
         except Exception as exc:
             logger.warning("Custom voice not preloaded: %s", type(exc).__name__)
 
@@ -104,7 +108,13 @@ server = AgentServer(num_idle_processes=1, setup_fnc=_prewarm, port=0, load_thre
 logger = logging.getLogger("kb-harness.agent")
 
 ACKS = ("On it.", "One moment.", "Working on it.", "Let me see.")
-ACK_AFTER_SECONDS = 2.5
+FILLERS = ("Checking that...", "One moment.")
+ACK_AFTER_SECONDS = 1.2
+FILLER_AFTER_SECONDS = 1.2
+
+
+class _SpokenFiller(str):
+    """A latency filler that is spoken but never saved to voice history."""
 # When your turn ends. LiveKit's defaults (0.5 s of silence, at most 3 s when the turn detector
 # thinks you're mid-thought) split the maintainer's longer requests into two at a pause.
 MAX_TOOL_STEPS = 6
@@ -669,10 +679,12 @@ class HermesAgent(Assistant):
         self._decided = None
         logger.info("route: %s (general %s)", route["kind"] if route["kind"] != "command" else "command " + route["cmd"]["action"],
                     "on" if route.get("general_on") else "off")
+        self._turn_timing(chat_ctx)
         said: list[str] = []
         try:
             async for chunk in self._route(route, chat_ctx, tools, model_settings):
-                said.append(_chunk_text(chunk))
+                if not isinstance(chunk, _SpokenFiller):
+                    said.append(_chunk_text(chunk))
                 yield chunk
         finally:
             full_said = "".join(said).strip()
@@ -711,8 +723,11 @@ class HermesAgent(Assistant):
                     f"Recent chats: {recent_titles or 'none'}."
                 )
             try:
-                async for chunk in Agent.default.llm_node(self, self._with_prior(chat_ctx, live_note), tools, model_settings):
-                    spoke = True
+                state = self._turn_timing(chat_ctx)
+                base = Agent.default.llm_node(self, self._with_prior(chat_ctx, live_note), tools, model_settings)
+                async for chunk in self._first_text_with_filler(base, state):
+                    if not isinstance(chunk, _SpokenFiller) and _chunk_text(chunk).strip():
+                        spoke = True
                     yield chunk
             except Exception as exc:
                 # Every Gemini model failed (free-tier daily quota, overload).
@@ -730,6 +745,68 @@ class HermesAgent(Assistant):
         self._turn_frame = self._take_frame_jpeg()
         async for chunk in self._chat_turn(chat_ctx):
             yield chunk
+
+    def _turn_timing(self, chat_ctx) -> dict:
+        try:
+            item = _last_user_item(chat_ctx)
+        except Exception:
+            item = None
+        if item is not None:
+            key = str(getattr(item, "id", "") or getattr(item, "text_content", "") or "")
+        else:
+            key = ""
+        state = getattr(self, "_turn_timing_state", None)
+        if not isinstance(state, dict) or state.get("key") != key:
+            state = {"key": key, "started": time.monotonic(), "text": False, "filler": False}
+            self._turn_timing_state = state
+        return state
+
+    async def _first_text_with_filler(self, agen, state: dict):
+        pending = None
+        try:
+            while True:
+                if not state["text"] and not state["filler"]:
+                    elapsed = time.monotonic() - state["started"]
+                    if elapsed >= FILLER_AFTER_SECONDS:
+                        state["filler"] = True
+                        yield _SpokenFiller(random.choice(FILLERS))
+                        yield FlushSentinel()
+                        continue
+                    timeout = FILLER_AFTER_SECONDS - elapsed
+                else:
+                    timeout = None
+                if pending is None:
+                    pending = asyncio.ensure_future(agen.__anext__())
+                try:
+                    if timeout is None:
+                        chunk = await pending
+                    else:
+                        done, _ = await asyncio.wait({pending}, timeout=timeout)
+                        if not done:
+                            state["filler"] = True
+                            yield _SpokenFiller(random.choice(FILLERS))
+                            yield FlushSentinel()
+                            continue
+                        chunk = pending.result()
+                except StopAsyncIteration:
+                    return
+                pending = None
+                if _chunk_text(chunk).strip():
+                    state["text"] = True
+                yield chunk
+        finally:
+            if pending is not None and not pending.done():
+                pending.cancel()
+                try:
+                    await pending
+                except BaseException:
+                    pass
+            try:
+                aclose = getattr(agen, "aclose", None)
+                if callable(aclose):
+                    await aclose()
+            except Exception:
+                pass
 
     async def _run_command(self, cmd: dict) -> str:
         action = cmd["action"]
@@ -785,8 +862,16 @@ class HermesAgent(Assistant):
                 return
             logger.info("started a new chat for this turn")
         else:
-            # Focus the chat window now that a real chat turn was triggered from voice.
-            await self._control({"action": "focus", "session_id": self._sid})
+            # Focus the chat window in parallel; never hold up the bridge turn for the RPC.
+            self._focus_task = asyncio.create_task(
+                self._control({"action": "focus", "session_id": self._sid})
+            )
+
+            def _focus_failed(task):
+                if not task.cancelled() and task.exception() is not None:
+                    logger.warning("chat focus failed: %s", task.exception())
+
+            self._focus_task.add_done_callback(_focus_failed)
         logger.info("chat turn -> %s", self._sid)
         ack_on = self._flag("kb.ack", True)
         speak_on = self._flag("kb.speak", True)
@@ -865,7 +950,10 @@ def _build_tts(cfg: Config, engine: str, attrs: dict, say_tts):
     from .local_plugins import ClonedTTS, CodeSafeSentenceTokenizer, SwitchableTTS
 
     def _stream(t):
-        return tts.StreamAdapter(tts=t, sentence_tokenizer=CodeSafeSentenceTokenizer())
+        tokenizer = CodeSafeSentenceTokenizer(
+            min_sentence_len=10, stream_context_len=3, first_clause=True
+        )
+        return tts.StreamAdapter(tts=t, sentence_tokenizer=tokenizer)
 
     custom_ready = custom_voice.is_available() and custom_voice.is_configured()
     say_stream = _stream(say_tts)

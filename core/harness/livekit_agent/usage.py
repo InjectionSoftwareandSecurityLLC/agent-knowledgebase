@@ -30,6 +30,8 @@ from .config import CONFIG_PATH
 RESET_TZ = ZoneInfo("America/Los_Angeles")
 RPM_COOLDOWN_S = 60.0
 TRANSIENT_COOLDOWN_S = 90.0
+TRANSIENT_COOLDOWNS_S = (90.0, 300.0, 900.0)
+TRANSIENT_KINDS = ("timeout", "overloaded")
 PROBE_TIMEOUT_S = 6.0
 
 
@@ -145,6 +147,7 @@ def record(model: str, ok: bool, error: str = "", *, latency_ms: int | None = No
             m.pop("used_up", None)
             m.pop("cooldown_until", None)
             m.pop("last_error", None)
+            m.pop("transient_streak", None)
             return
         limit = _daily_limit(error)
         if limit is not None:
@@ -159,12 +162,18 @@ def record(model: str, ok: bool, error: str = "", *, latency_ms: int | None = No
                 _apply_daily(b_entry, limit, delay, "")
             return
         kind, cool_s = _classify_error(error)
-        # Avoid inflating `failed` when a model is already cooling from the same transient issue.
-        already_cooling = float(m.get("cooldown_until") or 0.0) > now and m.get("last_error") == kind
-        if not already_cooling:
+        existing_cool = float(m.get("cooldown_until") or 0.0) > now
+        if not existing_cool:
             m["failed"] = int(m.get("failed") or 0) + 1
+            if kind in TRANSIENT_KINDS:
+                streak = int(m.get("transient_streak") or 0) + 1
+                m["transient_streak"] = streak
+                cool_s = TRANSIENT_COOLDOWNS_S[min(streak, len(TRANSIENT_COOLDOWNS_S)) - 1]
+            else:
+                m.pop("transient_streak", None)
         m["last_error"] = kind
-        m["cooldown_until"] = round(now + cool_s, 1)
+        if not existing_cool:
+            m["cooldown_until"] = round(now + cool_s, 1)
     return _update(change)
 
 

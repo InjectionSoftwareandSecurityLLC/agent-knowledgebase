@@ -1067,6 +1067,36 @@ def prewarm_phrase(
         return False
 
 
+def _split_first_clause(text: str, *, min_chars: int = 10, max_chars: int = 90) -> list[str]:
+    """Split off a short first clause/piece so a non-streaming model can start audio sooner."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    for m in re.finditer(r"(?:[,;:](?=\s)|[.!?](?=\s|$))", text):
+        cut = m.end()
+        if cut < min_chars:
+            continue
+        head, tail = text[:cut].strip(), text[cut:].strip()
+        if head and tail:
+            return [head, tail]
+        break
+    if len(text) > max_chars:
+        cut = text.rfind(" ", min_chars, max_chars + 1)
+        if cut > 0:
+            head, tail = text[:cut].strip(), text[cut:].strip()
+            if head and tail:
+                return [head, tail]
+    return [text]
+
+
+def _streaming_speech_pieces(clean: str) -> list[str]:
+    base = _split_speech_chunks(clean)
+    if not base:
+        return []
+    first = _split_first_clause(base[0])
+    return (first + base[1:]) if first else base
+
+
 def _split_speech_chunks(clean: str) -> list[str]:
     """Split text into sentences and break overly long sentences at natural clause boundaries
     so the first audio chunk streams sooner."""
@@ -1150,6 +1180,7 @@ def _iter_mlx_audio_chunks(
     *,
     engine: str,
     voice_id: str | None = None,
+    first_piece: bool = False,
 ) -> Iterator[tuple[bytes, int]]:
     """Yield (pcm_bytes, sample_rate) chunks from an mlx-audio engine on `_MLX_EXECUTOR`."""
     global _CHATTERBOX_COND_KEY
@@ -1170,39 +1201,46 @@ def _iter_mlx_audio_chunks(
                     ref_arg = str(ref_wav)
             else:
                 ref_arg = None
-            gen = model.generate(
-                text=clean,
-                ref_audio=ref_arg,
-                stream=True,
-                streaming_interval=0.8,
-            )
+            pieces = _streaming_speech_pieces(clean) if first_piece else [clean]
+
+            def _generate(idx: int, piece: str):
+                return model.generate(
+                    text=piece,
+                    ref_audio=ref_arg,
+                    stream=True,
+                    streaming_interval=0.3 if idx == 0 else 0.8,
+                )
         elif engine == "qwen3":
             ref_tx = ref_txt_path.read_text(encoding="utf-8").strip()
-            gen = model.generate(
-                text=clean,
-                ref_audio=str(ref_wav),
-                ref_text=ref_tx,
-                lang_code="english",
-                stream=True,
-                streaming_interval=1.2,
-            )
+            pieces = _streaming_speech_pieces(clean) if first_piece else [clean]
+
+            def _generate(idx: int, piece: str):
+                return model.generate(
+                    text=piece,
+                    ref_audio=str(ref_wav),
+                    ref_text=ref_tx,
+                    lang_code="english",
+                    stream=True,
+                    streaming_interval=0.3 if idx == 0 else 0.8,
+                )
         else:
             raise ValueError(f"Unsupported mlx-audio engine: {engine!r}")
 
-        for res in gen:
-            audio = res.audio
-            if isinstance(audio, mx.array):
-                mx.eval(audio)
-                arr = np.asarray(audio, dtype=np.float32)
-            else:
-                arr = np.asarray(audio, dtype=np.float32)
-            if arr.ndim > 1:
-                arr = arr.reshape(-1)
-            if arr.size == 0:
-                continue
-            chunk_sr = int(getattr(res, "sample_rate", sr) or sr)
-            # Don't per-chunk peak-normalize streaming slices (would pump gain between chunks).
-            yield _float_to_pcm(arr, normalize=False), chunk_sr
+        for idx, piece in enumerate(pieces):
+            for res in _generate(idx, piece):
+                audio = res.audio
+                if isinstance(audio, mx.array):
+                    mx.eval(audio)
+                    arr = np.asarray(audio, dtype=np.float32)
+                else:
+                    arr = np.asarray(audio, dtype=np.float32)
+                if arr.ndim > 1:
+                    arr = arr.reshape(-1)
+                if arr.size == 0:
+                    continue
+                chunk_sr = int(getattr(res, "sample_rate", sr) or sr)
+                # Don't per-chunk peak-normalize streaming slices (would pump gain between chunks).
+                yield _float_to_pcm(arr, normalize=False), chunk_sr
 
 
 def _tensor_to_float_np(audio):
@@ -1395,7 +1433,7 @@ async def async_stream_pcm(
                 gen = (
                     _iter_portable_chunks(clean, engine=eng, voice_id=voice_id, speed=speed)
                     if eng in PORTABLE_ENGINES
-                    else _iter_mlx_audio_chunks(clean, engine=eng, voice_id=voice_id)
+                    else _iter_mlx_audio_chunks(clean, engine=eng, voice_id=voice_id, first_piece=True)
                 )
                 for item in gen:
                     loop.call_soon_threadsafe(q.put_nowait, item)

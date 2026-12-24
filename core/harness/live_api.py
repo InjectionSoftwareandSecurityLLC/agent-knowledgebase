@@ -255,7 +255,7 @@ class Worker:
                 self.log_path.unlink()
             self.token = token
             env = dict(os.environ, KB_HARNESS_BRIDGE_TOKEN=self.token, KB_LIVE_SERVER=self.server,
-                       KB_HARNESS_PID=str(os.getpid()), PYTHONUNBUFFERED="1")
+                       KB_HARNESS_PID=str(os.getpid()), PYTHONUNBUFFERED="1", TQDM_DISABLE="1")
             for name in ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"):
                 env.pop(name, None)  # the worker picks its server from KB_LIVE_SERVER
             self._log_offset = self.log_path.stat().st_size if self.log_path.exists() else 0
@@ -1045,15 +1045,36 @@ class LiveController:
             return
         task = self.hub.active_tasks.get(sid)
         ack, last_ping = "", time.monotonic()
+        wake_fn = getattr(self.hub, "wake_event", None)
+        watcher = wake_fn(sid) if callable(wake_fn) else None
         while task is not None and not task.done():
+            if watcher is not None:
+                watcher.clear()
             if not ack:
                 ack = first_ack(self.hub.active_buffers.get(sid))
                 if ack:
                     yield line("ack", ack)
-            if time.monotonic() - last_ping > 15:
+            if task.done():
+                break
+            elapsed = time.monotonic() - last_ping
+            if elapsed >= 15:
                 last_ping = time.monotonic()
                 yield line("working")
-            await asyncio.wait({task}, timeout=0.4)
+            if watcher is not None:
+                waiter = asyncio.ensure_future(watcher.wait())
+                try:
+                    timeout = max(0.05, 15.0 - (time.monotonic() - last_ping))
+                    await asyncio.wait({task, waiter}, timeout=timeout,
+                                       return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    if not waiter.done():
+                        waiter.cancel()
+                        try:
+                            await waiter
+                        except BaseException:
+                            pass
+            else:
+                await asyncio.wait({task}, timeout=0.4)
         reply = self.store.first_message_after(sid, int(user_msg["id"]), "assistant") if user_msg else None
         meta = (reply or {}).get("meta") or {}
         if not reply or meta.get("cancelled"):

@@ -431,6 +431,7 @@ class SessionHub:
         self._gate_tasks: set[asyncio.Task] = set()  # KB integrity checks of replies already shown
         self.cancel_events: dict[str, asyncio.Event] = {}
         self.active_buffers: dict[str, dict] = {}
+        self._session_events: dict[str, asyncio.Event] = {}
         self.queued_prompts: dict[str, list[dict]] = defaultdict(list)
         # Dynamic theme requests from running agents (written by the `kb-theme` helper).
         self.theme_inbox = Path(cfg.config_dir) / "theme-inbox"
@@ -490,6 +491,18 @@ class SessionHub:
             except Exception:
                 pass
             await asyncio.sleep(0.15)
+
+    def wake_event(self, session_id: str) -> asyncio.Event:
+        ev = self._session_events.get(session_id)
+        if ev is None:
+            ev = asyncio.Event()
+            self._session_events[session_id] = ev
+        return ev
+
+    def notify(self, session_id: str) -> None:
+        ev = self._session_events.get(session_id)
+        if ev is not None:
+            ev.set()
 
     async def broadcast(self, session_id: str, event: dict) -> None:
         dead = []
@@ -779,6 +792,7 @@ class SessionHub:
                 )
             )
             self.active_tasks[session_id] = task
+            self.notify(session_id)
 
         # Broadcast outside the start lock so slow clients cannot block starting other sessions.
         await self.broadcast(session_id, {"type": "user_message", "message": user_msg})
@@ -794,6 +808,7 @@ class SessionHub:
         note = (f"⚠ Parallel clash: this chat edited {path}, which the chat "
                 f"\"{holder.get('title') or other[:8]}\" is also editing. Check that file before committing.")
         buf["narration"].append({"step": len(buf["steps"]), "text": note})
+        self.notify(sid)
         await self.broadcast(sid, {"type": "status", "text": note})
         if other:
             await self.broadcast(other, {"type": "status", "text": f"⚠ Parallel clash: the chat \"{title or sid[:8]}\" also edited {path}."})
@@ -1001,6 +1016,7 @@ class SessionHub:
                         else:
                             if buf["seg"].strip():
                                 buf["narration"].append({"step": len(buf["steps"]), "text": buf["seg"].strip()[:6000]})
+                                self.notify(sid)
                             buf["seg"] = ""
                             buf["steps"].append(step_entry)
                             buf["tools"].append(step_entry["label"])
@@ -1274,6 +1290,7 @@ class SessionHub:
             self.cancel_events.pop(sid, None)
             self.active_tasks.pop(sid, None)
             self.theme_tokens.pop(sid, None)
+            self.notify(sid)
             await self.broadcast(sid, {"type": "turn_end", "session_id": sid})
             if self.disk and temp_before is not None:
                 asyncio.create_task(self.disk.check_leftovers(sid, temp_before))

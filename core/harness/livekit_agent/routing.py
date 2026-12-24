@@ -4,9 +4,8 @@ import re
 MIN_COMPLEX_WORDS = 30
 
 COMPLEX_PATTERN = re.compile(
-    r"\b(?:vision|camera|webcam|image|photo|picture|screenshot|screen|"
-    r"search|browse|browser|web|url|link|website|file|files|folder|"
-    r"document|pdf|lookup|look up|news|latest|current|recent|today|read)\b"
+    r"\b(?:vision|camera|webcam|image|photo|picture|screenshot|"
+    r"search|browse|browser|web|website|url|lookup|look up|news|latest)\b"
 )
 
 

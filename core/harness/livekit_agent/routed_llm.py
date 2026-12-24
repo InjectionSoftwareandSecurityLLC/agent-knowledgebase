@@ -8,8 +8,8 @@ from .config import Config
 from . import usage
 from .routing import route_model
 
-# A spoken answer that hasn't started in 8 s is handed to the next free-tier Gemini model.
-ATTEMPT_TIMEOUT_S = 8.0
+# A spoken answer that hasn't started in 3.5 s is handed to the next free-tier Gemini model.
+ATTEMPT_TIMEOUT_S = 3.5
 # When a model times out or errors during a turn, skip it for 90 s so multi-step tool calls
 # (search -> summarize) don't waste another timeout hitting the same hanging model.
 FAIL_COOLDOWN_S = 90.0
@@ -73,16 +73,26 @@ class RoutedLLM(llm.LLM):
             chain = llm.FallbackAdapter(
                 [self._model(n) for n in names],
                 attempt_timeout=ATTEMPT_TIMEOUT_S,
+                first_token_timeout=ATTEMPT_TIMEOUT_S,
                 max_retry_per_llm=0,
                 sticky=True,
             )
 
             @chain.on("llm_availability_changed")
             def _avail(ev):
-                if not ev.available:
-                    m = getattr(ev.llm, "model", "")
-                    if m:
-                        self._cool_until[m] = time.monotonic() + FAIL_COOLDOWN_S
+                m = getattr(ev.llm, "model", "")
+                if not m:
+                    return
+                if ev.available:
+                    self._cool_until.pop(m, None)
+                    return
+                remaining = usage.cooldown_remaining(m)
+                if remaining <= 0.0:
+                    usage.record(m, False, "timeout")
+                    remaining = usage.cooldown_remaining(m)
+                    if remaining <= 0.0:
+                        remaining = FAIL_COOLDOWN_S
+                self._cool_until[m] = time.monotonic() + remaining
 
             self._chains[names] = chain
         return self._chains[names]

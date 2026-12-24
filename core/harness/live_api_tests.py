@@ -69,6 +69,15 @@ class FakeHub:
         self.store, self.reply = store, reply
         self.busy_until = time.monotonic() + busy  # another turn runs in the chat until then
         self.active_tasks, self.active_buffers, self.prompts, self.forced = {}, {}, [], []
+        self._wake: dict[str, asyncio.Event] = {}
+
+    def wake_event(self, sid):
+        return self._wake.setdefault(sid, asyncio.Event())
+
+    def notify(self, sid):
+        ev = self._wake.get(sid)
+        if ev is not None:
+            ev.set()
 
     def is_running(self, sid):
         t = self.active_tasks.get(sid)
@@ -91,8 +100,10 @@ class FakeHub:
         async def run():
             await asyncio.sleep(0.05)
             buf["narration"].append({"text": "Let me look at that file."})
+            self.notify(sid)
             await asyncio.sleep(0.6)
             self.store.add("assistant", self.reply)
+            self.notify(sid)
 
         self.active_tasks[sid] = asyncio.create_task(run())
         return user
@@ -281,6 +292,36 @@ def test_bridge_streams_ack_then_brief_and_saves_frame(tmp_path):
     frames = list((tmp_path / "live_frames").glob("*.jpg"))
     assert len(frames) == 1 and frames[0].read_bytes() == jpeg
     assert (frames[0].stat().st_mode & 0o777) == 0o600
+
+
+def test_bridge_ack_wakes_from_hub_event_not_polling(tmp_path):
+    client, hub, store, _ = make_client(tmp_path)
+
+    async def run():
+        gen = client.live.bridge_events("s1", "check the file")
+        first = await gen.__anext__()
+        first_at = time.monotonic()
+        rest = [event async for event in gen]
+        return first, rest, first_at
+
+    started = time.monotonic()
+    first, rest, first_at = asyncio.run(run())
+    assert json.loads(first)["type"] == "ack"
+    assert first_at - started < 0.25
+    assert json.loads(rest[-1])["type"] == "reply"
+    assert hub.prompts == ["check the file"]
+
+
+def test_session_hub_wake_event_notifies_per_session():
+    from .server import SessionHub
+
+    hub = SessionHub.__new__(SessionHub)
+    hub._session_events = {}
+    ev = hub.wake_event("s1")
+    assert not ev.is_set()
+    hub.notify("s1")
+    assert ev.is_set()
+    assert not hub.wake_event("s2").is_set()
 
 
 def test_bridge_ignores_non_jpeg_frames(tmp_path):

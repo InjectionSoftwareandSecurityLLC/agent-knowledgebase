@@ -20,8 +20,64 @@ def test_route_model():
     assert route_model("what time is it", cfg) == "cheap-model"
     assert route_model("Can you see the camera and describe it", cfg) == "main-model"
     assert route_model("search for that story", cfg) == "main-model"
-    assert route_model("open the file for me", cfg) == "main-model"
+    assert route_model("open the file for me", cfg) == "cheap-model"
     assert route_model(" ".join(["word"] * 40), cfg) == "main-model"
+
+
+def test_transient_failures_escalate_cooldown_and_reset_on_success(tmp_path, monkeypatch):
+    from . import usage
+
+    monkeypatch.setenv("KB_GEMINI_USAGE", str(tmp_path / "gemini_usage.json"))
+
+    def expire():
+        path = tmp_path / "gemini_usage.json"
+        data = json.loads(path.read_text())
+        data["models"]["m"]["cooldown_until"] = time.time() - 1
+        path.write_text(json.dumps(data))
+
+    usage.record("m", False, "timeout")
+    assert 88 < usage.cooldown_remaining("m") < 91
+    failed = usage.snapshot()["models"]["m"]["failed"]
+    usage.record("m", False, "timeout")
+    assert usage.snapshot()["models"]["m"]["failed"] == failed
+    assert 88 < usage.cooldown_remaining("m") < 91
+
+    expire()
+    usage.record("m", False, "503 overloaded")
+    assert 298 < usage.cooldown_remaining("m") < 301
+    expire()
+    usage.record("m", False, "request timed out")
+    assert 898 < usage.cooldown_remaining("m") < 901
+
+    usage.record("m", True)
+    assert usage.cooldown_remaining("m") == 0
+    assert "transient_streak" not in usage.snapshot()["models"]["m"]
+    usage.record("m", False, "timeout")
+    assert 88 < usage.cooldown_remaining("m") < 91
+
+
+def test_fallback_availability_records_timeout_once_and_clears_on_recovery(tmp_path, monkeypatch):
+    import types
+    from livekit.agents import llm
+    from . import usage
+    from .routed_llm import RoutedLLM
+
+    monkeypatch.setenv("KB_GEMINI_USAGE", str(tmp_path / "gemini_usage.json"))
+    cfg = Config(main_model="main-model", cheap_model="cheap-model", fallback_models="mid-model", google_api_key="x")
+    routed = RoutedLLM(cfg)
+    chain = routed._chain("mid-model")
+    assert chain._attempt_timeout == 3.5 and chain._first_token_timeout == 3.5
+    fake = types.SimpleNamespace(model="mid-model")
+
+    chain.emit("llm_availability_changed", llm.AvailabilityChangedEvent(llm=fake, available=False))
+    entry = usage.snapshot()["models"]["mid-model"]
+    assert entry["failed"] == 1 and entry["last_error"] == "timeout"
+    until = routed._cool_until["mid-model"]
+    chain.emit("llm_availability_changed", llm.AvailabilityChangedEvent(llm=fake, available=False))
+    assert usage.snapshot()["models"]["mid-model"]["failed"] == 1
+    assert routed._cool_until["mid-model"] <= until + 0.1
+    chain.emit("llm_availability_changed", llm.AvailabilityChangedEvent(llm=fake, available=True))
+    assert "mid-model" not in routed._cool_until
 
 
 def test_url_safety():
@@ -144,6 +200,67 @@ def test_say_tts_update_options():
     say = local_plugins.SayTTS(voice="A", rate=100)
     say.update_options(voice="B", rate=150)
     assert (say._voice, say._rate) == ("B", 150)
+
+
+def test_code_safe_tokenizer_flushes_first_clause_before_rest_arrives():
+    async def run():
+        stream = local_plugins.CodeSafeSentenceTokenizer(
+            min_sentence_len=10, stream_context_len=3, first_clause=True
+        ).stream()
+        for ch in "Let me check that first, t":
+            stream.push_text(ch)
+        first = await asyncio.wait_for(stream.__anext__(), timeout=0.5)
+        for ch in "hen I will continue with the remaining work.":
+            stream.push_text(ch)
+        stream.end_input()
+        rest = [tok.token async for tok in stream]
+        return first.token, rest
+
+    first, rest = asyncio.run(run())
+    assert first == "Let me check that first,"
+    assert rest == ["then I will continue with the remaining work."]
+
+
+def test_list_chats_caches_success_snapshot_briefly(monkeypatch):
+    from . import chat_bridge
+
+    monkeypatch.setenv(chat_bridge.TOKEN_ENV, "token")
+    chat_bridge._CHATS_CACHE.clear()
+    calls = []
+
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"chats": [{"id": "s1", "title": "Shop"}, {"id": "", "title": "skip"}]}
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None):
+            calls.append((url, headers))
+            return Resp()
+
+    monkeypatch.setattr(chat_bridge.httpx, "AsyncClient", Client)
+    first = asyncio.run(chat_bridge.list_chats("http://127.0.0.1:8787"))
+    assert first == [{"id": "s1", "title": "Shop"}]
+    first[0]["title"] = "Mutated"
+    second = asyncio.run(chat_bridge.list_chats("http://127.0.0.1:8787"))
+    assert second == [{"id": "s1", "title": "Shop"}]
+    assert len(calls) == 1
+
+    key = ("http://127.0.0.1:8787", "token")
+    stamp, chats = chat_bridge._CHATS_CACHE[key]
+    chat_bridge._CHATS_CACHE[key] = (stamp - chat_bridge.CHATS_CACHE_TTL_S - 1, chats)
+    asyncio.run(chat_bridge.list_chats("http://127.0.0.1:8787"))
+    assert len(calls) == 2
 
 
 @needs_say
@@ -281,6 +398,79 @@ def test_general_answers_fall_back_to_the_other_model_and_never_go_silent(monkey
     finally:
         Agent.default.llm_node = orig
     assert out == ["All free-tier Gemini models are out of requests for today. Turn General off to route straight to your chat's model instead."]
+
+
+def test_voice_filler_is_spoken_after_dead_air_and_not_saved(monkeypatch):
+    import asyncio
+    from livekit.agents import FlushSentinel, llm
+    from . import agent as ag
+
+    monkeypatch.setattr(ag, "FILLER_AFTER_SECONDS", 0.01)
+    state = {"key": "", "started": time.monotonic(), "text": False, "filler": False}
+    agent = ag.HermesAgent.__new__(ag.HermesAgent)
+
+    async def slow():
+        await asyncio.sleep(0.03)
+        yield "Here is the answer."
+
+    out = asyncio.run(_collect(agent._first_text_with_filler(slow(), state)))
+    assert isinstance(out[0], ag._SpokenFiller) and isinstance(out[1], FlushSentinel)
+    assert out[2] == "Here is the answer." and state["text"] and state["filler"]
+
+    late_state = {"key": "", "started": time.monotonic() - 1, "text": False, "filler": False}
+
+    async def immediate():
+        yield "Done."
+
+    late = asyncio.run(_collect(agent._first_text_with_filler(immediate(), late_state)))
+    assert isinstance(late[0], ag._SpokenFiller) and isinstance(late[1], FlushSentinel)
+    assert late[2] == "Done."
+
+    saved = []
+    agent._decided, agent._prior, agent._rec = None, [], None
+    agent._save = lambda *args: saved.append(args)
+
+    async def decide(_text):
+        return {"kind": "general", "general_on": False}
+
+    async def route(_route, _ctx, _tools, _settings):
+        yield ag._SpokenFiller("Checking that...")
+        yield FlushSentinel()
+        yield "Answer."
+
+    agent._decide, agent._route = decide, route
+    ctx = llm.ChatContext()
+    ctx.add_message(role="user", content="question")
+    result = asyncio.run(_collect(agent._answer(ctx, [], None)))
+    assert isinstance(result[0], ag._SpokenFiller) and result[2] == "Answer."
+    assert saved[-1][3] == "Answer."
+
+
+def test_prewarm_caches_voice_fillers(monkeypatch):
+    import sys
+    import threading
+    from . import agent as ag
+    from . import custom_voice as cv
+
+    calls = []
+    monkeypatch.setattr(ag, "SERVER", "cloud")
+    monkeypatch.setattr(cv, "is_available", lambda: True)
+    monkeypatch.setattr(cv, "is_configured", lambda: True)
+    monkeypatch.setattr(cv, "active_engine", lambda: "chatterbox")
+    monkeypatch.setattr(cv, "preload", lambda: calls.append("preload"))
+    monkeypatch.setattr(cv, "prewarm_phrase", lambda phrase: calls.append(phrase))
+
+    class ImmediateThread:
+        def __init__(self, *, target, name=None, daemon=None):
+            self._target = target
+
+        def start(self):
+            self._target()
+
+    monkeypatch.setattr(threading, "Thread", ImmediateThread)
+    monkeypatch.setitem(sys.modules, "core.harness.livekit_agent.custom_voice", cv)
+    ag._prewarm(None)
+    assert calls == ["preload", *ag.ACKS, *ag.FILLERS]
 
 
 def test_voice_history_is_kept_across_calls_and_handed_to_gemini(monkeypatch, tmp_path):
@@ -808,6 +998,44 @@ def test_custom_voice_install_status_delete_and_tts_modes(tmp_path, monkeypatch)
     st_after = custom_voice.delete_sample()
     assert st_after["configured"] is False
     assert not (tmp_path / "cv" / "voices" / vid).exists()
+
+
+def test_custom_voice_splits_first_piece_and_adapts_streaming_interval(tmp_path, monkeypatch):
+    import types
+    from contextlib import nullcontext
+    import numpy as np
+    from . import custom_voice
+
+    assert custom_voice._split_first_clause(
+        "Let me check that first, then I will continue with the remaining work."
+    ) == ["Let me check that first,", "then I will continue with the remaining work."]
+
+    calls = []
+
+    class Model:
+        sample_rate = 24000
+
+        def generate(self, **kwargs):
+            calls.append((kwargs["text"], kwargs["streaming_interval"]))
+            yield types.SimpleNamespace(audio=np.array([0.0, 0.25], dtype=np.float32), sample_rate=24000)
+
+    monkeypatch.setattr(custom_voice, "_LOCK", nullcontext())
+    monkeypatch.setattr(custom_voice, "_CHATTERBOX_COND_KEY", ("vid", 0))
+    (tmp_path / "ref.txt").write_text("reference")
+    monkeypatch.setattr(custom_voice, "_resolve_ref_files", lambda voice_id=None: ("vid", tmp_path / "ref.wav", tmp_path / "ref.txt", 0))
+    monkeypatch.setattr(custom_voice, "_load_mlx_audio_model", lambda engine: Model())
+    for engine in ("chatterbox", "qwen3"):
+        calls.clear()
+        chunks = list(custom_voice._iter_mlx_audio_chunks(
+            "Let me check that first, then I will continue with the remaining work.",
+            engine=engine,
+            first_piece=True,
+        ))
+        assert calls == [
+            ("Let me check that first,", 0.3),
+            ("then I will continue with the remaining work.", 0.8),
+        ]
+        assert len(chunks) == 2 and all(chunk[1] == 24000 for chunk in chunks)
 
 
 def _sine_wav(seconds: float = 2.0) -> bytes:

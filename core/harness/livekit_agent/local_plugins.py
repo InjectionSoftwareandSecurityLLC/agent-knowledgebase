@@ -31,16 +31,39 @@ _DOT_PLACEHOLDER = "\uE000"
 # Protect dots immediately followed by a word char (filenames like README.md, zlive.json,
 # dotfiles like .venv, dotted identifiers like os.path) so SentenceTokenizer never splits them.
 _INNER_DOT_RE = re.compile(r"\.(?=[A-Za-z0-9_])")
+_CLAUSE_BOUNDARY_RE = re.compile(r"[,;:](?=\s)")
 
 
 def _code_safe_split_sentences(
-    text: str, min_sentence_len: int = 20, retain_format: bool = False
+    text: str,
+    min_sentence_len: int = 20,
+    retain_format: bool = False,
 ) -> list[tuple[str, int, int]]:
     protected = _INNER_DOT_RE.sub(_DOT_PLACEHOLDER, text)
     parts = _basic_sent.split_sentences(
         protected, min_sentence_len=min_sentence_len, retain_format=retain_format
     )
     return [(s.replace(_DOT_PLACEHOLDER, "."), start, end) for s, start, end in parts]
+
+
+def _leading_clause_tokens(
+    text: str, min_sentence_len: int
+) -> list[tuple[str, int, int]] | None:
+    if len(text) <= min_sentence_len:
+        return None
+    for m in _CLAUSE_BOUNDARY_RE.finditer(text):
+        cut = m.end()
+        if cut < min_sentence_len:
+            continue
+        tail = text[cut:].strip()
+        if not tail:
+            continue
+        head = text[:cut].strip()
+        if not head:
+            continue
+        tail_start = text.find(tail, cut)
+        return [(head, 0, cut), (tail, tail_start, len(text))]
+    return None
 
 
 class CodeSafeSentenceTokenizer(tokenize.SentenceTokenizer):
@@ -53,10 +76,12 @@ class CodeSafeSentenceTokenizer(tokenize.SentenceTokenizer):
         min_sentence_len: int = 20,
         stream_context_len: int = 10,
         retain_format: bool = False,
+        first_clause: bool = False,
     ) -> None:
         self._min_sentence_len = min_sentence_len
         self._stream_context_len = stream_context_len
         self._retain_format = retain_format
+        self._first_clause = first_clause
 
     def tokenize(self, text: str, *, language: str | None = None) -> list[str]:
         return [
@@ -69,13 +94,26 @@ class CodeSafeSentenceTokenizer(tokenize.SentenceTokenizer):
         ]
 
     def stream(self, *, language: str | None = None) -> tokenize.SentenceStream:
+        first_pending = [self._first_clause]
+        min_len = self._min_sentence_len
+        retain = self._retain_format
+
+        def _tokenizer(text: str) -> list[tuple[str, int, int]]:
+            if first_pending[0]:
+                leading = _leading_clause_tokens(text, min_len)
+                if leading is not None:
+                    first_pending[0] = False
+                    return leading
+            parts = _code_safe_split_sentences(
+                text, min_sentence_len=min_len, retain_format=retain
+            )
+            if first_pending[0] and len(parts) > 1:
+                first_pending[0] = False
+            return parts
+
         return token_stream.BufferedSentenceStream(
-            tokenizer=functools.partial(
-                _code_safe_split_sentences,
-                min_sentence_len=self._min_sentence_len,
-                retain_format=self._retain_format,
-            ),
-            min_token_len=self._min_sentence_len,
+            tokenizer=_tokenizer,
+            min_token_len=min_len,
             min_ctx_len=self._stream_context_len,
         )
 
