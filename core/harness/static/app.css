@@ -216,7 +216,10 @@
     border-color: rgba(var(--accent-rgb), 0.24);
   }
 
-  .status-pills { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .status-pills { margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .status-pills > * { flex: none; }
+  .status-pills > .quota-pill { flex: 0 1 auto; min-width: 0; }
+  @media (min-width: 821px) and (max-width: 1400px) { .tab { padding: 5px 7px; } }
   .pill {
     display: inline-flex; align-items: center; gap: 6px;
     font: 12.5px/1 var(--font-head);
@@ -669,6 +672,10 @@
   }
   .ctx-pill:hover { border-color: var(--accent); color: var(--accent-text); background: var(--surface-3); }
   .ctx-pill-text { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Model name + what is left (app.js updateComposerPills): the name gives way, the numbers never do. */
+  #composer-model-label, #topbar-quota-label, .m-chat-model-text { display: inline-flex; min-width: 0; overflow: hidden; }
+  .pill-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill-usage { flex: none; white-space: pre; }
   .ctx-pill .chev { width: 13px; height: 13px; opacity: 0.7; flex: none; }
   .mode-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
   .ctx-pill.mode-plan .mode-dot { background: var(--accent); }
@@ -849,6 +856,9 @@
   .mobile-only { display: none; }
   .mobile-tabs { display: none; }
   .desktop-only { display: inline-flex; }
+  @media (min-width: 821px) and (max-width: 1520px) {
+    .layout-pill .desktop-only, .term-pill .desktop-only { display: none; }  /* icons and tooltips stay */
+  }
 
   @media (max-width: 820px) {
     .desktop-tabs, .desktop-only { display: none !important; }

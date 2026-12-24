@@ -1,0 +1,100 @@
+[
+ {
+  "name": "usage: back to a single Chat pane, on Claude",
+  "eval": "(() => { KBDock.applyPreset('Chat'); const a = document.getElementById('ctrl-adapter'); window.__usageWas = a.value; a.value = 'claude'; a.dispatchEvent(new Event('change', {bubbles: true})); return a.value; })()",
+  "expect": "claude"
+ },
+ {
+  "name": "usage: stand-in numbers for every Claude model",
+  "eval": "(() => { const real = window.__realFetch = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o); if (!String(u).startsWith('/api/quota') || !window.__usage) return r; const j = await r.json(); const q = j.quotas.claude; const ids = j.adapters.find(a => a.id === 'claude').models.map(m => m.id); q.model_quota = Object.fromEntries(['', ...ids].map(id => [id, window.__usage])); return new Response(JSON.stringify(j), {status: 200, headers: {'Content-Type': 'application/json'}}); }; return true; })()",
+  "expect": true
+ },
+ {
+  "name": "usage: week lower",
+  "eval": "(async () => { window.__usage = {remaining: 0.87, five_hour: 0.95, weekly: 0.87, limiting: 'weekly', status: 'ok'}; const b = document.getElementById('refresh-quota-btn'), free = async () => { while (b.disabled) await new Promise(r => setTimeout(r, 50)); }; await free(); b.click(); await free(); return true; })()"
+ },
+ {
+  "name": "usage: both windows show beside the model",
+  "wait": "[...document.querySelectorAll('#composer-model-label, #topbar-quota-label')].every(e => e.textContent.endsWith(\" \\u00b7 5h 95% \\u00b7 wk 87%\"))"
+ },
+ {
+  "name": "usage: the phone chat header shows both too",
+  "only": "phone",
+  "wait": "document.querySelector('.m-chat-model-text').textContent.endsWith(' · 5h 95% · wk 87%')"
+ },
+ {
+  "name": "usage: the numbers are not cut off",
+  "wait": "(() => { const seen = [...document.querySelectorAll('#composer-model-label, #topbar-quota-label, .m-chat-model-text')].filter(e => e.offsetParent); return seen.length > 0 && seen.every(e => { const u = e.querySelector('.pill-usage').getBoundingClientRect(), b = (e.closest('button') || e).getBoundingClientRect(), l = e.getBoundingClientRect(); return u.width > 0 && u.right <= l.right + 1 && u.left >= l.left - 1 && u.right <= b.right && b.right <= innerWidth; }); })()"
+ },
+ {
+  "name": "usage: the model list shows both",
+  "eval": "[...document.getElementById('ctrl-model').options].every(o => o.textContent.endsWith(' — 5h 95% · wk 87% left'))",
+  "expect": true
+ },
+ {
+  "screenshot": "u01_both_windows.png"
+ },
+ {
+  "name": "usage: 5 hours lower",
+  "eval": "(async () => { window.__usage = {remaining: 0.12, five_hour: 0.12, weekly: 0.8, limiting: '5-hour', status: 'low'}; const b = document.getElementById('refresh-quota-btn'), free = async () => { while (b.disabled) await new Promise(r => setTimeout(r, 50)); }; await free(); b.click(); await free(); return true; })()"
+ },
+ {
+  "name": "usage: same order when the other window is the lower one",
+  "wait": "[...document.querySelectorAll('#composer-model-label, #topbar-quota-label')].every(e => e.textContent.endsWith(\" \\u00b7 5h 12% \\u00b7 wk 80%\"))"
+ },
+ {
+  "name": "usage: week used up",
+  "eval": "(async () => { window.__usage = {remaining: 0, five_hour: 1, weekly: 0, limiting: 'weekly', status: 'exhausted', reset_eta: '2d 3h'}; const b = document.getElementById('refresh-quota-btn'), free = async () => { while (b.disabled) await new Promise(r => setTimeout(r, 50)); }; await free(); b.click(); await free(); return true; })()"
+ },
+ {
+  "name": "usage: a used-up week keeps the 5-hour number",
+  "wait": "[...document.querySelectorAll('#composer-model-label, #topbar-quota-label')].every(e => e.textContent.endsWith(\" \\u00b7 5h 100% \\u00b7 wk 0%\"))"
+ },
+ {
+  "name": "usage: the widest numbers fit",
+  "wait": "(() => { const seen = [...document.querySelectorAll('#composer-model-label, #topbar-quota-label, .m-chat-model-text')].filter(e => e.offsetParent); return seen.length > 0 && seen.every(e => { const u = e.querySelector('.pill-usage').getBoundingClientRect(), b = (e.closest('button') || e).getBoundingClientRect(), l = e.getBoundingClientRect(); return u.width > 0 && u.right <= l.right + 1 && u.left >= l.left - 1 && u.right <= b.right && b.right <= innerWidth; }); })()"
+ },
+ {
+  "name": "usage: the top bar still fits with them",
+  "only": "desktop",
+  "eval": "document.getElementById('logout-btn').getBoundingClientRect().right <= innerWidth && document.getElementById('topbar-quota-btn').getBoundingClientRect().left >= document.querySelector('.tabs').getBoundingClientRect().right",
+  "expect": true
+ },
+ {
+  "name": "usage: the model list adds when it resets",
+  "eval": "[...document.getElementById('ctrl-model').options].every(o => o.textContent.endsWith(' — 5h 100% · wk 0% (resets 2d 3h)'))",
+  "expect": true
+ },
+ {
+  "screenshot": "u02_week_used_up.png"
+ },
+ {
+  "name": "usage: only a weekly window",
+  "eval": "(async () => { window.__usage = {remaining: 0.4, five_hour: null, weekly: 0.4, limiting: 'weekly', status: 'ok'}; const b = document.getElementById('refresh-quota-btn'), free = async () => { while (b.disabled) await new Promise(r => setTimeout(r, 50)); }; await free(); b.click(); await free(); return true; })()"
+ },
+ {
+  "name": "usage: a missing window is left out",
+  "wait": "[...document.querySelectorAll('#composer-model-label, #topbar-quota-label')].every(e => e.textContent.endsWith(\" \\u00b7 wk 40%\")) && !document.getElementById('composer-model-label').textContent.includes('5h')"
+ },
+ {
+  "name": "usage: no windows",
+  "eval": "(async () => { window.__usage = {remaining: 0.6, status: 'ok'}; const b = document.getElementById('refresh-quota-btn'), free = async () => { while (b.disabled) await new Promise(r => setTimeout(r, 50)); }; await free(); b.click(); await free(); return true; })()"
+ },
+ {
+  "name": "usage: a provider without windows keeps its one number",
+  "wait": "[...document.querySelectorAll('#composer-model-label, #topbar-quota-label')].every(e => e.textContent.endsWith(\" \\u00b7 60%\")) && !/5h|wk/.test(document.getElementById('composer-model-label').textContent)"
+ },
+ {
+  "name": "usage: nothing reported",
+  "eval": "(async () => { window.__usage = {remaining: null, status: 'ok'}; const b = document.getElementById('refresh-quota-btn'), free = async () => { while (b.disabled) await new Promise(r => setTimeout(r, 50)); }; await free(); b.click(); await free(); return true; })()"
+ },
+ {
+  "name": "usage: then only the model's name shows",
+  "wait": "!document.querySelector('#composer-model-label .pill-usage') && !!document.querySelector('#composer-model-label .pill-name').textContent"
+ },
+ {
+  "name": "usage: real numbers and provider back",
+  "eval": "(() => { window.fetch = window.__realFetch; delete window.__usage; const a = document.getElementById('ctrl-adapter'); a.value = window.__usageWas; a.dispatchEvent(new Event('change', {bubbles: true})); document.getElementById('refresh-quota-btn').click(); return true; })()",
+  "expect": true
+ }
+]

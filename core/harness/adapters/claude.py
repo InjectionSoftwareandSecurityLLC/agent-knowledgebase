@@ -271,6 +271,8 @@ def _probe_claude_usage(binary: str) -> dict | None:
             reset_iso = _parse_claude_reset(rm.group("when"), rm.group("tz"))
         low = label.lower()
         key = "5h" if "session" in low else "weekly"
+        if key == "weekly" and key in parsed and "all models" not in low:
+            continue  # a limit for one model must not stand in for the week's
         parsed[key] = {
             "label": label,
             "used_pct": used_pct,

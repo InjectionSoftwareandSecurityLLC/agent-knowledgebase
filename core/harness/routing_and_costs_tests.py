@@ -325,6 +325,21 @@ class NewModelRoutingTests(unittest.TestCase):
             self.assertEqual(claude_adapter._alias_env(), {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"})
 
 
+class ClaudeUsageWindowTests(unittest.TestCase):
+    def _windows(self, *lines):
+        out = json.dumps({"result": "\n".join(lines)})
+        done = subprocess.CompletedProcess([], 0, stdout=out, stderr="")
+        with mock.patch.object(claude_adapter.subprocess, "run", return_value=done):
+            got = claude_adapter._probe_claude_usage("claude")
+        return {k: v["remaining"] for k, v in got.items()}
+
+    def test_one_models_week_does_not_replace_the_week(self):
+        session, week = "Current session: 5% used", "Current week (all models): 13% used"
+        other = "Current week (Sonnet only): 60% used"
+        for lines in ((session, week, other), (session, other, week)):
+            self.assertEqual(self._windows(*lines), {"5h": 0.95, "weekly": 0.87})
+
+
 class OpenCodeRulesTests(unittest.TestCase):
     """OpenCode takes its folder from $PWD and lists every nested skill, which buried AGENTS.md."""
 

@@ -254,7 +254,7 @@
         chatTitleEl.textContent = txt || "New Chat";
       }
       const ml = $("composer-model-label") || $("topbar-quota-label");
-      if (chatSubTextEl && ml) chatSubTextEl.textContent = (ml.textContent || "Auto").trim();
+      if (chatSubTextEl && ml) chatSubTextEl.innerHTML = ml.innerHTML || "Auto";  // app.js escapes it
       const qd = $("composer-q-dot") || $("topbar-quota-dot");
       if (chatSubDotEl && qd) chatSubDotEl.className = qd.className;
     }

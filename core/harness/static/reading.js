@@ -25,6 +25,10 @@
   const ours = (n) => n.nodeType === 1 && n.hasAttribute("data-reading");
   const keyOf = (n) => (n.nodeType === 1 && (n.dataset.key || n.id || n.dataset.stepKey || n.dataset.step)) || "";
 
+  // A spinner is never turned into something else: phones can keep the old spin going on a reused element, so a
+  // finished step's check mark would turn too. It is replaced instead.
+  const spins = (n) => n.nodeType === 1 && n.matches(".spinner, .ops-ico.run");
+
   function patch(el, html) {
     const t = document.createElement("template");
     t.innerHTML = html;
@@ -52,6 +56,7 @@
         while (n && !keyOf(n) && n.nodeName !== want.nodeName) n = n.nextSibling;
         if (n && !keyOf(n) && !ours(n)) { while (at !== n) drop(); have = n; }
       }
+      if (have && spins(have) !== spins(want)) { if (have === at) at = at.nextSibling; have.remove(); have = null; }
       if (!have) { to.insertBefore(want, at); continue; }
       if (have === at) at = at.nextSibling; else to.insertBefore(have, at);
       node(have, want);

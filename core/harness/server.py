@@ -1702,7 +1702,6 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
                 f'  <meta name="apple-mobile-web-app-title" content="{HOME_SCREEN_NAME}" />\n'
                 '  <meta name="mobile-web-app-capable" content="yes" />\n'
                 "</head>"), 1)
-        html = html.replace("mobile_nav.js?v=20261219c", "mobile_nav.js?v=20261221d", 1)
         html = plugin_registry.inject_html_assets(html)
         return HTMLResponse(html)
 

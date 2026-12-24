@@ -1455,6 +1455,17 @@
     return null;
   }
 
+  // What is left, as shown beside a model's name. A provider with time windows shows each one, always
+  // in the same order: `remaining` is the lower of them, so on its own it jumps from one window to
+  // the other. "" when nothing is reported (pay-as-you-go, free models).
+  function usageLeft(mq) {
+    if (!mq) return "";
+    const pct = (v) => `${Math.round(v * 100)}%`;
+    const wins = [["5h", mq.five_hour], ["wk", mq.weekly]].filter((w) => typeof w[1] === "number");
+    if (wins.length) return wins.map(([name, v]) => `${name} ${pct(v)}`).join(" · ");
+    return typeof mq.remaining === "number" ? pct(mq.remaining) : "";
+  }
+
   function shortModelLabel(adapterId, modelId) {
     const ad = state.adapters.find((a) => a.id === adapterId);
     const m = ad && (ad.models || []).find((x) => x.id === modelId);
@@ -1648,16 +1659,19 @@
     const mq = getModelQuota(aid, mid);
     const status = (mq && mq.status) || "ok";
     const isBest = state.recommended && state.recommended.adapter === aid && state.recommended.model === mid;
-    const pct = status === "busy" ? " · busy" : (mq && typeof mq.remaining === "number" ? ` · ${Math.round(mq.remaining * 100)}%` : "");
+    const left = status === "busy" ? "busy" : usageLeft(mq);
+    const leftTitle = left && status !== "busy" ? ` · ${left.replace("5h", "5-hour window").replace("wk", "week")} left` : (left ? " · provider busy" : "");
     const shortLbl = shortModelLabel(aid, mid);
-    const label = `${isBest ? "⚡ " : ""}${shortLbl}${pct}`;
+    // Two parts: when space is short the name is cut, never the numbers.
+    const label = `<span class="pill-name">${escapeHtml(`${isBest ? "⚡ " : ""}${shortLbl}`)}</span>`
+      + (left ? `<span class="pill-usage"> · ${escapeHtml(left)}</span>` : "");
 
-    $("composer-model-label").textContent = label;
-    $("composer-model-btn").title = `${isBest ? "Best available · " : ""}${shortLbl} via ${aid}. Tap for models, effort & usage.`;
+    $("composer-model-label").innerHTML = label;
+    $("composer-model-btn").title = `${isBest ? "Best available · " : ""}${shortLbl} via ${aid}${leftTitle}. Tap for models, effort & usage.`;
     $("composer-q-dot").className = `q-dot ${status}`;
 
-    $("topbar-quota-label").textContent = `${isBest ? "⚡ " : ""}${shortLbl}${pct}`;
-    $("topbar-quota-btn").title = `Usage & models: ${shortLbl} via ${aid}${pct}`;
+    $("topbar-quota-label").innerHTML = label;
+    $("topbar-quota-btn").title = `Usage & models: ${shortLbl} via ${aid}${leftTitle}`;
     $("topbar-quota-dot").className = `q-dot ${status}`;
 
     const modeBtn = $("composer-mode-btn");
@@ -1851,9 +1865,9 @@
         if (mq.status === "busy") {
           suffix = ` — provider busy (retry ${mq.reset_eta || "soon"})`;
         } else if (mq.status === "exhausted") {
-          suffix = ` — 0% (resets ${mq.reset_eta || "soon"})`;
-        } else if (typeof mq.remaining === "number") {
-          suffix = ` — ${Math.round(mq.remaining * 100)}% left`;
+          suffix = ` — ${usageLeft(mq) || "0%"} (resets ${mq.reset_eta || "soon"})`;
+        } else if (usageLeft(mq)) {
+          suffix = ` — ${usageLeft(mq)} left`;
         }
       }
       opt.textContent = `${m.label || m.id || "(default)"}${suffix}`;
