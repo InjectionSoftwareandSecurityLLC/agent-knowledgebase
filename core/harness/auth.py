@@ -16,6 +16,7 @@ from collections import defaultdict
 from urllib.parse import quote, urlparse
 
 from fastapi import HTTPException, Request, Response, WebSocket
+from starlette.requests import HTTPConnection
 
 try:
     import segno
@@ -24,6 +25,9 @@ except ImportError:  # pragma: no cover
 
 COOKIE_NAME = "kb_harness_session"
 CSRF_HEADER = "x-csrf-token"
+PAGE_KEY_HEADER = "X-KB-Page-Key"
+WS_PROTOCOL = "kb"
+WS_KEY_PREFIX = "kb-key."
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
 
 # Rate limiter: max 8 failed attempts per caller in a 5-minute sliding window.
@@ -148,6 +152,32 @@ def verify_session_token(token: str | None, auth_cfg: dict) -> dict | None:
     return payload
 
 
+def session_key(payload: dict, auth_cfg: dict, purpose: str) -> str:
+    """A secret that belongs to one session and one purpose, and can't be worked out from its cookie."""
+    secret = auth_cfg["session_secret"].encode("utf-8")
+    return _b64u_encode(hmac.new(secret, f"{purpose}:{payload['sid']}".encode("utf-8"), hashlib.sha256).digest())
+
+
+def session_of(conn: HTTPConnection, auth_cfg: dict) -> dict | None:
+    """The session behind a request or live connection: its cookie and its page key, never the cookie alone.
+
+    Browsers send a cookie to every server on the same host name, whatever its port, so another web server
+    opened there receives it. The page key is kept in the page's own storage, which is separate for each port
+    (static/page_key.js), so that server can't have it.
+    """
+    if not auth_cfg.get("initialized"):
+        return None
+    payload = verify_session_token(conn.cookies.get(COOKIE_NAME), auth_cfg)
+    if not payload:
+        return None
+    supplied = conn.headers.get(PAGE_KEY_HEADER, "")
+    if conn.scope["type"] == "websocket":
+        supplied = next((p[len(WS_KEY_PREFIX):] for p in conn.scope.get("subprotocols", []) if p.startswith(WS_KEY_PREFIX)), "")
+    if not hmac.compare_digest(supplied.encode("utf-8"), session_key(payload, auth_cfg, "page").encode("ascii")):
+        return None
+    return payload
+
+
 def _is_trusted_proxy(client_host: str, auth_cfg: dict) -> bool:
     return bool(auth_cfg.get("trust_proxy_headers", True)) and client_host in LOOPBACK_HOSTS
 
@@ -201,10 +231,13 @@ def set_session_cookie(response: Response, token: str, request: Request, auth_cf
         samesite="strict",
         path="/",
     )
+    # The other half, for the page's own storage. Only our own page can read it from the answer.
+    response.headers[PAGE_KEY_HEADER] = session_key(verify_session_token(token, auth_cfg), auth_cfg, "page")
 
 
 def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(key=COOKIE_NAME, path="/", httponly=True, samesite="strict")
+    response.headers[PAGE_KEY_HEADER] = ""
 
 
 def client_key(request: Request, auth_cfg: dict | None = None) -> str:
@@ -253,7 +286,7 @@ def require_auth(request: Request, auth_cfg: dict, check_csrf: bool = False) -> 
     check_tailscale_user(request, auth_cfg)
     if not auth_cfg.get("initialized"):
         raise HTTPException(status_code=401, detail="Harness authentication is not initialized yet.")
-    payload = verify_session_token(request.cookies.get(COOKIE_NAME), auth_cfg)
+    payload = session_of(request, auth_cfg)
     if not payload:
         raise HTTPException(status_code=401, detail="Authentication required.")
     if check_csrf and request.method.upper() not in ("GET", "HEAD", "OPTIONS"):
@@ -305,4 +338,4 @@ def verify_ws_auth_and_origin(websocket: WebSocket, auth_cfg: dict) -> dict | No
     if origin_scheme != expected_scheme:
         return None
 
-    return verify_session_token(websocket.cookies.get(COOKIE_NAME), auth_cfg)
+    return session_of(websocket, auth_cfg)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kb-harness"
-version = "1.0.0"
+version = "1.1.0"
 description = "Plain-Markdown agent knowledgebase, static wiki generator, and multi-CLI KB Harness."
 readme = "README.md"
 license = {text = "MIT"}
@@ -21,6 +21,7 @@ dependencies = [
   "Pygments>=2.18",
   "PyYAML>=6.0",
   "segno>=1.6",
+  "PyJWT[crypto]>=2.10,<3",
 ]
 
 [project.optional-dependencies]

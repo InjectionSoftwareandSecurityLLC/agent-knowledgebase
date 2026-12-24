@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import shutil
 import stat
 import subprocess
 import sys
@@ -96,6 +97,40 @@ class ToolFilterTests(unittest.TestCase):
             self.assertTrue(data["filtered"])
             self.assertEqual(data["kind"], "pytest")
             self.assertLess(len(data["output"]), len(big))
+
+
+class FilterReaderTests(unittest.TestCase):
+    """Run as an agent does: a shell whose output is captured, with the shim in front of git."""
+
+    def _agent_runs(self, line: str, capture: str = "pipe") -> tuple[str, Path]:
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, True)
+        (td / "real").write_text('#!/bin/sh\necho "diff --git a/a.py b/a.py"; i=0; while [ $i -lt 300 ]; do echo "+line $i"; i=$((i+1)); done\n')
+        (td / "git").write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{REPO_ROOT}/core/harness/tool_filter.py" shell git "{td}/real" "$@"\n')
+        for f in ("real", "git"):
+            (td / f).chmod(0o755)
+        env = dict(os.environ, KB_TOOL_FILTER="1", KB_TOOL_FILTER_DIR=str(td / "full"), PATH=f"{td}:{os.environ['PATH']}",
+                   KB_HARNESS_PID=str(os.getppid()))  # this test is the agent, whatever started it the harness
+        with (td / "captured").open("w") as fh:
+            to = {"stdout": fh, "stderr": fh} if capture == "file" else {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+            r = subprocess.run(["bash", "-c", line], cwd=td, env=env, text=True, timeout=60, **to)
+        return (td / "captured").read_text() if capture == "file" else r.stdout, td
+
+    def test_what_the_agent_reads_is_shortened(self):
+        for capture in ("pipe", "file"):
+            for line in ("git diff", "cd . && git diff; true", "bash -c 'git diff; true'", "(git diff; true)"):
+                if (line, capture) == ("git diff", "file"):
+                    continue  # no shell is left to tell this from `git diff > x`, so it stays whole
+                out, _ = self._agent_runs(line, capture)
+                self.assertTrue("[kb-tool-filter" in out, (line, capture))
+
+    def test_saved_and_piped_output_is_whole(self):
+        for capture in ("pipe", "file"):
+            for line in ("git diff > x", "git diff > x 2>&1", "git diff | cat > x", "(git diff; true) | cat > x",
+                         'v=$(git diff); echo "$v" > x', f"{sys.executable} -c \"import subprocess; open('x','wb').write(subprocess.check_output(['git','diff']))\""):
+                _, td = self._agent_runs(line, capture)
+                saved = (td / "x").read_text()
+                self.assertEqual((saved.count("\n"), "kb-tool-filter" in saved), (301, False), (line, capture))
 
 
 class CompactionTests(unittest.TestCase):

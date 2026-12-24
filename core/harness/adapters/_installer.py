@@ -158,6 +158,22 @@ def _find_npm() -> str | None:
     return None
 
 
+def _npm_prefix(npm: str) -> list[str]:
+    """`npm install -g` writes next to npm itself. Where that belongs to root (Linux packages), use ~/.local."""
+    if sys.platform == "win32":
+        return []
+    npmrc = Path.home() / ".npmrc"
+    if os.environ.get("NPM_CONFIG_PREFIX") or (npmrc.is_file() and "prefix" in npmrc.read_text(encoding="utf-8", errors="replace")):
+        return []
+    lib = Path(npm).parent.parent / "lib"
+    folder = lib / "node_modules" if (lib / "node_modules").is_dir() else lib
+    return [] if os.access(folder, os.W_OK) else ["--prefix", str(Path.home() / ".local")]
+
+
+# npm 12 skips install scripts unless they are allowed by name; without its own, `claude` is only a stub.
+ALLOW_SCRIPTS = {"claude": ["--allow-scripts=@anthropic-ai/claude-code"]}
+
+
 def _install_plan(adapter_id: str) -> dict:
     """Return install metadata and argv for `adapter_id` on the current platform."""
     aid = (adapter_id or "").strip().lower()
@@ -187,7 +203,7 @@ def _install_plan(adapter_id: str) -> dict:
                 "installable": True,
                 "install_cmd": "npm install -g opencode-ai",
                 "install_hint": "Installs OpenCode globally via npm.",
-                "argv": [npm, "install", "-g", "opencode-ai"],
+                "argv": [npm, "install", "-g", *_npm_prefix(npm), "opencode-ai"],
                 "missing_prereq": None,
             }
         prereq = (
@@ -208,11 +224,14 @@ def _install_plan(adapter_id: str) -> dict:
         npm = _find_npm()
         cmd_str = f"npm install -g {pkg}"
         if npm:
+            prefix = _npm_prefix(npm)
+            allow = ALLOW_SCRIPTS.get(aid, [])
+            cmd_str = " ".join(["npm install -g", *(["--prefix ~/.local"] if prefix else []), *allow, pkg])
             return {
                 "installable": True,
                 "install_cmd": cmd_str,
                 "install_hint": f"Installs {aid} globally via npm.",
-                "argv": [npm, "install", "-g", pkg],
+                "argv": [npm, "install", "-g", *prefix, *allow, pkg],
                 "missing_prereq": None,
             }
         prereq = (

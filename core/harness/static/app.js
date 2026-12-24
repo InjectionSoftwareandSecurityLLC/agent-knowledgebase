@@ -2662,6 +2662,16 @@
     }
   }
 
+  async function downloadChat(sid) {
+    const res = await fetch(`/api/sessions/${sid}/export`);
+    if (!res.ok) { showToast("The chat couldn't be exported.", "err"); return; }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = `kb-chat-${sid}.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
   // After a dropped connection: the messages that came while it was down.
   async function fetchMissed(sid) {
     const data = await api(`/api/sessions/${sid}`).catch(() => null);
@@ -3057,7 +3067,7 @@
     if (cmd === "/health") { switchTab("health"); return true; }
     if (cmd === "/restart") { await triggerServerRestart(); return true; }
     if (cmd === "/export") {
-      if (state.currentSessionId) window.open(`/api/sessions/${state.currentSessionId}/export`, "_blank");
+      if (state.currentSessionId) await downloadChat(state.currentSessionId);
       return true;
     }
     if (cmd === "/rewind") {

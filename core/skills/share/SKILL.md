@@ -52,7 +52,7 @@ core/skills/share/port.py <commit before the change> --to ~/exports/kb-oss --dry
 
 **Versions:** the public repository uses SemVer, and every push to it is a release (maintainer, 2026-12-23; first tag `v1.0.0`). Before asking for the OK to publish:
 1. Pick the step from the last tag: MAJOR if existing setups must change something, MINOR for new features, skills or articles, PATCH for fixes and docs.
-2. Set `version` in the private `pyproject.toml`, port it with the change, commit, then put an annotated tag `vX.Y.Z` on that commit with a line on what changed.
+2. Set `version` in the private `pyproject.toml` and `oss_docs/injection-status.json`, port them with the change, commit, then put an annotated tag `vX.Y.Z` on that commit with a line on what changed.
 3. Name the version when asking. The OK covers `main` and that tag, sent together. Never move a tag that has been published.
 
 - `--declare LABEL[:PATH]` covers `attributed` and `personal`, everywhere or under one path. `--private FILE` runs the triple confirmation in the terminal; an agent must still ask the maintainer the three times itself and never answer for them.

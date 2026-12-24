@@ -22,6 +22,8 @@ external: []
 - **Never auto-push:** all adapters run inside `PushGuardEnv` (`core/harness/adapters/base.py`), blocking `git push` and `git reset --hard` unless the maintainer explicitly authorizes a push.
 - **On new/open-source installs, ask about adapters:** auto-detect installed harnesses (`agy`, `pi`, `claude`, `gemini`), pre-check detected ones for user confirmation (or show all 4 if none are detected), and honor the **Other** option by implementing custom adapters against `core/harness/adapters/README.md`.
 
+- **Never check the session cookie by itself:** use `require_auth` or `session_of` ([`auth.py`](../../harness/auth.py)), which also want the page's key.
+
 ## Steps
 
 ### 1. First-time setup (macOS or Arch/Omarchy Linux)
@@ -47,9 +49,12 @@ external: []
    ```
 
 ### 2. Rehosting onto a dedicated Linux / Omarchy AI hub
-1. Clone your private KB repo onto the new host and run `core/skills/setup/setup.sh --venv`.
-2. Run `.venv/bin/python -m core.harness.server init` (or securely copy `~/.config/kb-harness/config.json` and `harness.db` with mode `600`).
-3. Install the systemd user unit (`server.py service --platform linux --install`), enable `loginctl enable-linger "$USER"`, and run `server.py tailscale --port 8787`.
+One command each side; the maintainer shouldn't have to set anything up by hand ([`move.py`](../../harness/move.py)).
+1. On the old machine: `kb-tool move list` (what goes, what stays), then `kb-tool move pack` (`--skip PATH`, `--also PATH`). It takes everything: the knowledgebase, `app_workspace`, projects mapped in `skills/projects`, and the agents' and apps' settings and chats, uncommitted work included.
+2. Send the file with the `tailscale file cp` line it prints. It holds keys: never commit or upload it.
+3. On the new machine, run the line it prints: `tar xzf kb-move.tar.gz && ./kb-move/restore`. It installs packages (Arch), puts everything back, rebuilds the environments, and starts the harness.
+4. It ends with the few things only the maintainer can do, such as signing in to Tailscale and Claude. After those: `kb-tool move finish`, which does only what is still missing.
+5. Update `agent_host` in `core/state.md`, stop the old machine's harness, and delete both copies of the file.
 
 ### 3. Adding a custom ("Other") adapter
 1. Read [`core/harness/adapters/README.md`](../../harness/adapters/README.md) and [`core/harness/adapters/base.py`](../../harness/adapters/base.py).

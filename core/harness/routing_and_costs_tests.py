@@ -29,7 +29,7 @@ from core.harness.combos import (
     resolve_combo,
 )
 from core.harness.costs import estimate_cost, load_pricing, lookup_price, summarize_costs
-from core.harness.quota import is_option_eligible, parse_model, pick_fallback, rank_options
+from core.harness.quota import is_option_eligible, parse_model, pick_fallback, rank_every_option, rank_options
 from core.harness.store import SessionStore
 from core.harness.subagent import dispatch_subagent
 
@@ -159,6 +159,14 @@ class Phase5Tests(unittest.TestCase):
         res2 = resolve_combo("code", combos, eligible, exclude={("claude", "*")})
         self.assertEqual(res2["source"], "rank_fallback")
         self.assertEqual((res2["picked"]["adapter"], res2["picked"]["model"]), ("agy", "gemini-4-carbon-medium"))
+
+    def test_a_used_up_model_says_when_it_resets(self):
+        detected, quotas = _mock_detected_and_quotas()
+        quotas["claude"]["model_quota"]["haiku"] = {"remaining": 0.0, "status": "exhausted", "reset_when": "today 10:20 PM"}
+        combos = {"cheap": normalize_entries(["claude/haiku", "claude/sonnet"])}
+        res = resolve_combo("cheap", combos, rank_every_option(detected, quotas))
+        self.assertEqual(res["picked"]["model"], "sonnet")
+        self.assertEqual(res["trace"][0]["reason"], "status is exhausted until today 10:20 PM")
 
     def test_pricing_and_cost_rollups(self):
         pricing = load_pricing()

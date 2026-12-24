@@ -30,7 +30,7 @@ external: []
 
 ## Steps
 1. Write the test. Run it alone: `.venv/bin/python -m pytest tests/test_x.py::test_name`. Confirm it fails for the right reason, then make it pass.
-2. Run everything: `.venv/bin/python -m pytest`. Stop at the first failure while fixing: add `-x`.
+2. Run everything: `.venv/bin/python -m pytest`. Stop at the first failure while fixing: add `-x`. If that takes over half a minute, `kb-tool test [REPO]` runs the test files side by side (`--alone GLOB` for files that can't share the machine).
 3. Run the other checks the project uses: `.venv/bin/ruff check .` and `.venv/bin/mypy` (see [typing_and_linting](../typing_and_linting/SKILL.md)).
 4. Before calling the work done, the full suite passes with no warnings you introduced.
 

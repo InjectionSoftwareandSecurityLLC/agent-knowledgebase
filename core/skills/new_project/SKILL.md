@@ -17,6 +17,8 @@ external: []
 - **Projects live where the maintainer configured them** (maintainer, 2026-12-17): create every new project with [`new_project.py`](new_project.py), which reads `app_workspace` from `core/state.md`. Never `mkdir` a project in `~` or anywhere else by habit.
 - **Never guess the workspace.** If the script says `app_workspace` isn't set (exit 2), ask the maintainer and record the answer in `core/state.md`.
 - **Credit as configured:** before the first commit, follow `project_attribution` in `core/state.md` ([workflow](../../conventions/workflow.md)).
+- **Names and looks:** the maintainer's own account in an app is `app_username` in `core/state.md` (`app_username_letters_only` where digits aren't allowed), and an app's text addresses them as `address_as` says. Style it as `app_style` says. Ask for any of these that is missing there.
+- **It must be easy to move:** data in the project's folder or `~/.config/<app>/`, no absolute paths or host names in code ([platforms](../../conventions/platforms.md#ready-to-move)).
 - **Pushing needs the maintainer's OK**, one approval per push (`pushing` in `core/state.md`).
 
 ## Steps

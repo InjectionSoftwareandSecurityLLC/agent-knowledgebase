@@ -288,6 +288,7 @@ class PushGuardEnv:
                 # Read + execute for owner only (prevent casual self-edit without chmod).
                 os.chmod(shim_path, stat.S_IRUSR | stat.S_IXUSR)
         if os.path.isfile(TOOL_FILTER_SCRIPT) and env.get("KB_TOOL_FILTER", "1") != "0":
+            env["KB_HARNESS_PID"] = str(os.getpid())  # tells the filter which process is the agent
             for prog in ("ls", "pytest", "npm"):
                 real_bin = shutil.which(prog)
                 if not real_bin:

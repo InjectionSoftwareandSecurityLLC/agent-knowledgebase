@@ -58,7 +58,7 @@ from fastapi import HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .auth import verify_ws_auth_and_origin
+from .auth import WS_PROTOCOL, verify_ws_auth_and_origin
 from .config import KB_ROOT, ensure_private_dir
 from .livekit_agent import custom_voice
 from .livekit_agent.config import ENGINES, LOCAL_PORT, ConfigError, _build, config_status, ensure_local_keys
@@ -1120,7 +1120,7 @@ async def _proxy_signaling(websocket: WebSocket, upstream_url: str) -> None:
     except Exception:
         await websocket.close(code=1011)
         return
-    await websocket.accept()
+    await websocket.accept(subprotocol=WS_PROTOCOL)
 
     async def down() -> None:
         async for msg in upstream:

@@ -34,38 +34,47 @@ def run_antigravity(command, *args):
     return subprocess.run([sys.executable, str(HOOK), *args], input=payload, capture_output=True, text=True)
 
 
-failed = 0
-for command, risky in [(c, True) for c in RISKY] + [(c, False) for c in SAFE]:
-    # Claude Code contract
-    blocked, asked = run_claude(command), run_claude(command, "--ask")
-    ok = blocked.returncode == (2 if risky else 0) and asked.returncode == 0
-    if risky:
-        ok = ok and json.loads(asked.stdout or "{}").get("hookSpecificOutput", {}).get("permissionDecision") == "ask"
-    else:
-        ok = ok and not asked.stdout
-    if not ok:
-        failed += 1
-        print("✗ claude:", command)
+def main():
+    failed = 0
+    for command, risky in [(c, True) for c in RISKY] + [(c, False) for c in SAFE]:
+        # Claude Code contract
+        blocked, asked = run_claude(command), run_claude(command, "--ask")
+        ok = blocked.returncode == (2 if risky else 0) and asked.returncode == 0
+        if risky:
+            ok = ok and json.loads(asked.stdout or "{}").get("hookSpecificOutput", {}).get("permissionDecision") == "ask"
+        else:
+            ok = ok and not asked.stdout
+        if not ok:
+            failed += 1
+            print("✗ claude:", command)
 
-    # Antigravity contract
-    agy_blocked, agy_asked = run_antigravity(command), run_antigravity(command, "--ask")
-    agy_ok = agy_blocked.returncode == 0 and agy_asked.returncode == 0
-    if risky:
-        agy_ok = (
-            agy_ok
-            and json.loads(agy_blocked.stdout or "{}").get("decision") == "deny"
-            and json.loads(agy_asked.stdout or "{}").get("decision") == "force_ask"
-        )
-    else:
-        agy_ok = (
-            agy_ok
-            and json.loads(agy_blocked.stdout or "null") == {}
-            and json.loads(agy_asked.stdout or "null") == {}
-        )
-    if not agy_ok:
-        failed += 1
-        print("✗ antigravity:", command)
+        # Antigravity contract
+        agy_blocked, agy_asked = run_antigravity(command), run_antigravity(command, "--ask")
+        agy_ok = agy_blocked.returncode == 0 and agy_asked.returncode == 0
+        if risky:
+            agy_ok = (
+                agy_ok
+                and json.loads(agy_blocked.stdout or "{}").get("decision") == "deny"
+                and json.loads(agy_asked.stdout or "{}").get("decision") == "force_ask"
+            )
+        else:
+            agy_ok = (
+                agy_ok
+                and json.loads(agy_blocked.stdout or "null") == {}
+                and json.loads(agy_asked.stdout or "null") == {}
+            )
+        if not agy_ok:
+            failed += 1
+            print("✗ antigravity:", command)
 
-total = (len(RISKY) + len(SAFE)) * 2
-print(f"{total - failed} passed, {failed} failed")
-sys.exit(bool(failed))
+    total = (len(RISKY) + len(SAFE)) * 2
+    print(f"{total - failed} passed, {failed} failed")
+    return failed
+
+
+def test_every_command():
+    assert main() == 0
+
+
+if __name__ == "__main__":
+    sys.exit(bool(main()))

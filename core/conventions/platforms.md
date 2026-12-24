@@ -33,6 +33,17 @@ kb-tool linux-test [REPO] --images tag1,tag2   # also inside a real Linux Docker
 
 Use `--docker` or `--images` for anything that starts containers: Docker Desktop alone can't show ownership faults. Python, Node, Go and Rust projects are recognised; otherwise give `--cmd`, `--setup` and `--packages`. It tests a copy as a normal user, then removes everything it made ([`linux_test.py`](../harness/linux_test.py)). It covers the system and Docker, not a desktop session, an unlocked keyring or a GPU: check those on the machine itself. If a project needs particular options, write the command in its project skill.
 
+To test a systemd service, boot a throwaway privileged container of the Mac's own architecture (`debian` with `systemd`); an x64 one hangs under emulation. Put `RUN systemctl mask systemd-binfmt.service` in its image: with Python installed, that service clears Docker Desktop's x64 emulation at boot, and every x64 container then fails with "exec format error" until `docker desktop restart`.
+
+## Ready to move
+
+**Everything we build moves to another machine with one command** (maintainer, 2026-12-24: no time, tokens or attention spent on setting things up again). [`kb-tool move`](../harness/move.py) packs and restores it all; the steps are in the [harness skill](../skills/harness/SKILL.md).
+
+- Data goes in the project's folder or in `~/.config/<app>/`. A new folder outside the knowledgebase and `app_workspace` is added to `SETTINGS` in `move.py` in the same task.
+- No absolute home paths, host names or addresses in code: read them from settings. Paths in settings and chats are rewritten during a move; paths in project files aren't.
+- A secret that only lives in the macOS Keychain doesn't move by itself. Give it a file fallback (mode 600), as in the table above.
+- Setup a person would do by hand becomes a step in `move.py` (`Setup`) that looks first and can run twice.
+
 ## Related
 
 - [containerize_app](../../skills/engineering/infrastructure/containerize_app/SKILL.md): building the images themselves.

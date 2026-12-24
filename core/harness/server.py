@@ -48,6 +48,7 @@ from .adapters._installer import auth_spec, install_adapter, load_provider_keys,
 from .adapters.base import RunRequest, prompt_requests_push
 from .backup import create_backup_archive, restore_backup_archive
 from .auth import (
+    WS_PROTOCOL,
     check_rate_limit,
     clear_failed_logins,
     clear_session_cookie,
@@ -59,10 +60,10 @@ from .auth import (
     qr_svg_data_uri,
     record_failed_login,
     require_auth,
+    session_of,
     set_session_cookie,
     totp_uri,
     verify_password,
-    verify_session_token,
     verify_totp,
     verify_ws_auth_and_origin,
 )
@@ -97,7 +98,7 @@ from .quota import (
     looks_like_rate_limit,
     parse_iso_dt,
     pick_fallback,
-    rank_options,
+    rank_every_option,
     recommend_best,
 )
 from .combos import (
@@ -130,6 +131,12 @@ from . import disk_watchdog
 from . import colab_gpu
 from .plugins import HarnessPlugin, PluginRegistry
 from .voice import HERMES_VOICE_PROMPT, voice_prompt_for
+try:
+    from . import oidc_provider
+except ModuleNotFoundError as exc:  # updated, but its new packages aren't installed yet: only signing in to other apps is off
+    if exc.name not in ("jwt", "cryptography"):
+        raise
+    oidc_provider = None
 from .kb_api import complete_initial_setup_task, get_identity, save_app_workspace, save_identity
 from .workspace_api import (
     create_workspace_entry,
@@ -667,7 +674,7 @@ class SessionHub:
             detected = await asyncio.to_thread(self.registry.detect_all, overrides)
             quotas = await asyncio.to_thread(self.quota_mgr.snapshot_all, self.registry, detected, overrides, False)
             enabled = (self.cfg.data.get("adapters") or {}).get("enabled") or None
-            eligible, _, _ = rank_options(detected, quotas, enabled, "best", include_skipped=True)
+            options = rank_every_option(detected, quotas, enabled)
         except Exception:
             return None
         paths = [s.get("path") or "" for s in buf.get("steps") or [] if s.get("path")]
@@ -684,7 +691,7 @@ class SessionHub:
             exclude.add((primary["adapter"], primary.get("model", "")))
             spent.append((primary["adapter"], primary.get("model", "")))
         grouped_spent = {(a, self.quota_mgr._quota_group_for(a, m)) for a, m in spent}
-        for o in eligible:
+        for o in options:
             a, m = o.get("adapter", ""), o.get("model", "")
             grp = self.quota_mgr._quota_group_for(a, m)
             if (a, grp) in grouped_spent and grp:
@@ -695,7 +702,7 @@ class SessionHub:
         resolved = resolve_combo(
             kind,
             combos_map,
-            eligible,
+            options,
             task_kind=kind,
             exclude=exclude,
             cooled=lambda a, m: bool(self.quota_mgr.active_cooldown(a, m)),
@@ -1655,6 +1662,8 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         enabled=True,
         requires_setup=True,
     ))
+    if oidc_provider:
+        oidc_provider.register(app, cfg)
     app.state.plugins = plugin_registry
 
     @app.get("/")
@@ -1715,7 +1724,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
     async def auth_status(request: Request):
         auth_cfg = cfg.data["auth"]
         initialized = bool(auth_cfg.get("initialized"))
-        payload = verify_session_token(request.cookies.get("kb_harness_session"), auth_cfg) if initialized else None
+        payload = session_of(request, auth_cfg)
         can_setup = (not initialized) and is_direct_localhost_request(request)
         return {
             "initialized": initialized,
@@ -1818,7 +1827,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         if already_init:
             # Allow stepping back and re-saving during the same authenticated localhost Setup Wizard session.
             try:
-                require_auth(request, csrf=True)
+                require_auth(request, cfg.data["auth"], check_csrf=True)
             except HTTPException:
                 raise HTTPException(status_code=409, detail="Already initialized.")
 
@@ -2225,7 +2234,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         detected = await asyncio.to_thread(registry.detect_all, overrides)
         enabled = _enabled_adapters(detected)
         quotas = await asyncio.to_thread(quota_mgr.snapshot_all, registry, detected, overrides, False)
-        eligible, _, _ = rank_options(detected, quotas, enabled, "best", include_skipped=True)
+        options = rank_every_option(detected, quotas, enabled)
         ex: set[tuple[str, str]] = set()
         for item in body.exclude or []:
             s = str(item or "").strip()
@@ -2237,7 +2246,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         resolved = resolve_combo(
             body.combo,
             get_combos(cfg.data),
-            eligible,
+            options,
             task_kind=body.task_kind,
             exclude=ex,
             cooled=lambda a, m: bool(quota_mgr.active_cooldown(a, m)),
@@ -2348,11 +2357,11 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             quotas, _ = await quotas_without_waiting(detected, overrides, wait_s=0.15, allow_cached_immediate=True)
             ws_obj = cfg.get_workspace(body.workspace_id) or {}
             combo_name = "knowledge" if ws_obj.get("is_kb") else "code"
-            eligible, _, _ = rank_options(detected, quotas, enabled, "best", include_skipped=True)
+            options = rank_every_option(detected, quotas, enabled)
             resolved = resolve_combo(
                 combo_name,
                 get_combos(cfg.data),
-                eligible,
+                options,
                 task_kind=combo_name,
                 cooled=lambda a, m: bool(quota_mgr.active_cooldown(a, m)),
             )
@@ -2889,7 +2898,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         if not ws or not os.path.isdir(ws["path"]):
             await websocket.close(code=4404)
             return
-        await websocket.accept()
+        await websocket.accept(subprotocol=WS_PROTOCOL)
         await run_pty_websocket(websocket, Path(ws["path"]), cols=cols, rows=rows)
 
     @app.websocket("/ws/sessions/{session_id}")
@@ -2901,7 +2910,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         if not store.get_session(session_id):
             await websocket.close(code=4404)
             return
-        await websocket.accept()
+        await websocket.accept(subprotocol=WS_PROTOCOL)
         hub.subscribers[session_id].add(websocket)
         try:
             await websocket.send_json({"type": "sync", "live": hub.live_state(session_id)})

@@ -24,7 +24,7 @@ from .adapters.base import RunRequest
 from .combos import get_combos, resolve_combo
 from .config import DEFAULT_CONFIG_DIR, KB_ROOT, HarnessConfig
 from .costs import estimate_cost
-from .quota import QuotaManager, rank_options
+from .quota import QuotaManager, rank_every_option
 from .usage import normalize_usage
 
 MAX_SUBAGENT_DEPTH = 2
@@ -71,7 +71,7 @@ async def dispatch_subagent(
 
     detected = await asyncio.to_thread(reg.detect_all, overrides)
     quotas = await asyncio.to_thread(qm.snapshot_all, reg, detected, overrides, False)
-    eligible, _, _ = rank_options(detected, quotas, enabled, "best", include_skipped=True)
+    options = rank_every_option(detected, quotas, enabled)
 
     trace: list[dict[str, Any]] = []
     source = "explicit"
@@ -83,7 +83,7 @@ async def dispatch_subagent(
         resolved = resolve_combo(
             combo or "cheap",
             combos_map,
-            eligible,
+            options,
             task_kind="code" if combo == "cheap" else combo,
             cooled=lambda a, m: bool(qm.active_cooldown(a, m)),
         )

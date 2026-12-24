@@ -11,6 +11,7 @@ with fast, structured queries and durable workflows:
   kb-tool journal show <run_id> [--json]
   kb-tool journal resolve <run_id> <signal> <value> [--json]
   kb-tool disk [status|review [--deep]|propose PATH... --why TEXT|pending] [--json]
+  kb-tool test [REPO] [-j JOBS] [--alone GLOB] [--json] [FILE...]
   kb-tool linux-test [REPO] [--cmd CMD] [--setup CMD] [--docker] [--images TAGS] [--json]
 """
 from __future__ import annotations
@@ -479,6 +480,28 @@ def _print_human(cmd: str, res: dict[str, Any]) -> None:
         print(json.dumps(res, indent=2))
 
 
+def _cmd_sso(args: argparse.Namespace) -> dict[str, Any]:
+    from core.harness.config import HarnessConfig
+    try:
+        from core.harness.oidc_provider import OidcStore, connect_app
+    except ModuleNotFoundError:
+        return {"ok": False, "error": "Its packages aren't installed yet: .venv/bin/python -m pip install -r core/harness/requirements.txt"}
+
+    kb_root = resolve_kb_root(args.kb_root)
+    store = OidcStore(DEFAULT_CONFIG_DIR)
+    if args.scmd == "connect":
+        address = args.address or f"http://127.0.0.1:{HarnessConfig(kb_root=kb_root).data['port']}"
+        try:
+            return connect_app(store, args.client_id, args.name, args.return_to, address)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+    if args.scmd == "disconnect":
+        done = store.disconnect(args.client_id)
+        return {"ok": done, **({"disconnected": args.client_id} if done else {"error": f"No connected app {args.client_id!r}."})}
+    clients = (store.load() or {}).get("clients", {})
+    return {"ok": True, "apps": [{"id": cid, "name": c["name"], "comes_back_to": c["redirect_uris"]} for cid, c in clients.items()]}
+
+
 def main(argv: list[str] | None = None) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", dest="as_json", action="store_true", default=argparse.SUPPRESS, help="Emit JSON output.")
@@ -612,6 +635,17 @@ def main(argv: list[str] | None = None) -> int:
     p_cd = csub.add_parser("remove-profile", parents=[common], help="Remove a custom Colab model profile.")
     p_cd.add_argument("profile_id", help="Custom profile id to remove.")
 
+    p_sso = sub.add_parser("sso", parents=[common], help="The harness as a sign-in service for the maintainer's own apps.")
+    ssub = p_sso.add_subparsers(dest="scmd", required=True)
+    p_so = ssub.add_parser("connect", parents=[common], help="Let people sign in to an app with the harness (OpenID Connect). Prints the app's secret once; again renews it.")
+    p_so.add_argument("client_id", help="A short id for the app, such as my-app.")
+    p_so.add_argument("--return-to", action="append", required=True, metavar="URL", help="The app's callback address (again for more).")
+    p_so.add_argument("--name", default="", help="The app's name (default: its id).")
+    p_so.add_argument("--address", default="", help="Where the app and the browser reach the harness, such as https://host.tailnet.ts.net (default: this machine).")
+    ssub.add_parser("list", parents=[common], help="List the connected apps.")
+    p_sd = ssub.add_parser("disconnect", parents=[common], help="Stop letting an app use the harness to sign in.")
+    p_sd.add_argument("client_id")
+
     p_cmb = sub.add_parser("combos", parents=[common], help="Manage and test explicit routing combos.")
     cmb_sub = p_cmb.add_subparsers(dest="cmb_cmd", required=True)
     cmb_sub.add_parser("list", parents=[common], help="List all routing combos.")
@@ -651,11 +685,21 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("disk", help="Disk watchdog: status, review, propose PATH... --why TEXT, pending (see disk_watchdog.py).")
     sub.add_parser("linux-test", help="Run a project's tests on x64 Arch Linux, and with --docker on a real Linux Docker daemon.")
+    sub.add_parser("move", help="Move everything to another machine: list, pack, finish (see move.py).")
+    sub.add_parser("test", help="Run a Python project's test files side by side, slowest first (see parallel_test.py).")
     raw = list(sys.argv[1:] if argv is None else argv)
     if raw[:1] == ["disk"]:  # its own command line
         from core.harness import disk_watchdog
 
         return disk_watchdog.main(raw[1:])
+    if raw[:1] == ["test"]:
+        from core.harness import parallel_test
+
+        return parallel_test.main(raw[1:])
+    if raw[:1] == ["move"]:
+        from core.harness import move
+
+        return move.main(raw[1:])
     if raw[:1] == ["linux-test"]:
         from core.harness import linux_test
 
@@ -864,11 +908,13 @@ def main(argv: list[str] | None = None) -> int:
                 res = {"ok": False, "error": f"Unknown colab subcommand: {args.ccmd}"}
         except HTTPException as exc:
             res = {"ok": False, "status_code": exc.status_code, "error": exc.detail}
+    elif args.cmd == "sso":
+        res = _cmd_sso(args)
     elif args.cmd == "combos":
         from core.harness.adapters import AdapterRegistry
         from core.harness.combos import format_entry, get_combos, normalize_entries, resolve_combo, validate_combo_name
         from core.harness.config import HarnessConfig
-        from core.harness.quota import QuotaManager, rank_options
+        from core.harness.quota import QuotaManager, rank_every_option
 
         cfg = HarnessConfig(kb_root=kb_root)
         try:
@@ -916,7 +962,7 @@ def main(argv: list[str] | None = None) -> int:
                 detected = reg.detect_all(overrides)
                 enabled = acfg.get("enabled") or None
                 quotas = qm.snapshot_all(reg, detected, overrides, False)
-                eligible, _, _ = rank_options(detected, quotas, enabled, "best", include_skipped=True)
+                options = rank_every_option(detected, quotas, enabled)
                 ex: set[tuple[str, str]] = set()
                 for item in args.exclude or []:
                     s = str(item or "").strip()
@@ -928,7 +974,7 @@ def main(argv: list[str] | None = None) -> int:
                 resolved = resolve_combo(
                     args.name,
                     get_combos(cfg.data),
-                    eligible,
+                    options,
                     exclude=ex,
                     cooled=lambda a, m: bool(qm.active_cooldown(a, m)),
                 )

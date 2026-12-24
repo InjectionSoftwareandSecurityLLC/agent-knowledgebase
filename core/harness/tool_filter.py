@@ -12,6 +12,8 @@ Guarantees:
   - Any filter error or output that grows passes the original through unchanged.
   - Full output is saved privately under `~/.config/kb-harness/filtered_output/` (0600)
     and referenced on the final line of the shortened output.
+  - Only what the agent itself reads is shortened. Output sent to a file or another program
+    (`git diff > x.patch`, `git diff | grep`, a script's subprocess) passes through whole.
   - `KB_TOOL_FILTER=0` disables filtering completely.
   - Non-allowlisted invocations `os.execv` the real binary immediately (zero overhead).
 """
@@ -23,6 +25,7 @@ import os
 import re
 import secrets
 import shlex
+import stat
 import subprocess
 import sys
 from collections import Counter
@@ -476,6 +479,54 @@ def filter_stats(env: dict[str, str] | None = None) -> dict[str, Any]:
     }
 
 
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+WRAPPERS = {"timeout", "gtimeout", "time", "nice", "nohup"}  # they hand their own output on
+
+
+def _parent_and_name(pid: int) -> tuple[int, str]:
+    if sys.platform == "linux":
+        # The name is in brackets and may hold spaces or brackets itself.
+        name, rest = Path(f"/proc/{pid}/stat").read_text().split("(", 1)[1].rsplit(")", 1)
+        return int(rest.split()[1]), name
+    out = subprocess.run(["/bin/ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+    parent, name = out.stdout.strip().split(None, 1)
+    return int(parent), os.path.basename(name).lstrip("-")
+
+
+def _same_stdout(pid: int, other: int) -> bool:
+    if sys.platform == "linux":
+        a, b = (os.stat(f"/proc/{p}/fd/1") for p in (pid, other))
+        return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+    out = subprocess.run(["/usr/sbin/lsof", "-nP", "-w", "-a", "-p", f"{pid},{other}", "-d", "1", "-F", "tdDin"],
+                         capture_output=True, text=True, timeout=5).stdout
+    seen = [part.strip().split("\n", 1)[1] for part in ("\n" + out).split("\np")[1:]]
+    return len(seen) == 2 and seen[0] == seen[1]
+
+
+def read_by_agent() -> bool:
+    """Whether our output goes where the agent's command line sends its own, i.e. to the agent.
+
+    The outermost shell above us is the one the agent started, so its stdout is what the agent
+    reads. If ours is something else, it was redirected or piped. `bash -c "git diff"` leaves no
+    shell behind; then the reader is our parent, which must be the agent (the harness's own child).
+    When unsure: False (no filtering).
+    """
+    try:
+        top, parent, pid = 0, 0, os.getppid()
+        while pid > 1:
+            parent, name = _parent_and_name(pid)
+            if name in SHELLS:
+                top = pid
+            elif name not in WRAPPERS:
+                break
+            pid = parent
+        if top:
+            return _same_stdout(os.getpid(), top)
+        return parent == int(os.environ.get("KB_HARNESS_PID", "-1")) and not stat.S_ISREG(os.fstat(1).st_mode)
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return False
+
+
 def _run_shell_shim(argv: list[str]) -> int:
     if len(argv) < 2:
         return 2
@@ -494,7 +545,11 @@ def _run_shell_shim(argv: list[str]) -> int:
     raw_bytes = proc.stdout or b""
     try:
         text = raw_bytes.decode("utf-8", errors="replace")
-        filtered, was_filtered, _ = filter_output(kind, text)
+        lines, chars = _thresholds()
+        long = text.count("\n") >= lines or len(text) > chars
+        filtered, was_filtered = text, False
+        if long and read_by_agent():
+            filtered, was_filtered, _ = filter_output(kind, text)
         if was_filtered:
             sys.stdout.write(filtered)
             sys.stdout.flush()

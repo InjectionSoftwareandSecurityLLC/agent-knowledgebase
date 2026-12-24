@@ -6,3 +6,5 @@ mdit-py-plugins>=0.4,<1
 Pygments>=2.18,<3
 PyYAML>=6.0,<7
 segno>=1.6,<2
+PyJWT[crypto]>=2.10,<3
+httpx2>=2,<3

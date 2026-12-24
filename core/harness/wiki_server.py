@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel
+
+from .auth import COOKIE_NAME, check_tailscale_user, session_key, verify_session_token
 
 DEFAULT_WIKI_PORT = 8000
 
@@ -254,6 +258,12 @@ class WikiServerManager:
             await self.stop()
 
 
+OPEN_PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
+<style>body{background:#05060c;color:#2de2f5;font:16px "Share Tech Mono",monospace;padding:1rem}</style>
+<title>KB// Wiki</title><p id="say">Opening the wiki.</p>
+<script src="/static/page_key.js"></script><script src="/static/wiki_open.js"></script>"""
+
+
 def register(app: FastAPI, cfg: Any, require_auth: Callable[..., Any]) -> WikiServerManager:
     mgr = WikiServerManager(cfg)
     app.state.wiki_server = mgr
@@ -283,14 +293,29 @@ def register(app: FastAPI, cfg: Any, require_auth: Callable[..., Any]) -> WikiSe
         require_auth(request, cfg.data["auth"], check_csrf=True)
         return await mgr.set_config(port=body.port, autostart=body.autostart)
 
+    # The wiki is plain linked pages, and a link can't carry the page key. So each session has its own
+    # private address for it (`/wiki-site/~…/`), which the site's relative links keep. It opens nothing without
+    # that session's cookie, and only reads the wiki.
+    @app.get("/api/system/wiki/address")
+    async def wiki_address(request: Request):
+        session = require_auth(request, cfg.data["auth"])
+        return {"address": f"/wiki-site/~{session_key(session, cfg.data['auth'], 'wiki')}/"}
+
     @app.get("/wiki-site")
-    async def wiki_site_root(request: Request):
-        require_auth(request, cfg.data["auth"])
+    async def wiki_site_root():
         return RedirectResponse(url="/wiki-site/", status_code=307)
 
     @app.get("/wiki-site/{subpath:path}")
     async def wiki_site_serve(subpath: str, request: Request):
-        require_auth(request, cfg.data["auth"])
+        if not subpath.startswith("~"):
+            return HTMLResponse(OPEN_PAGE)
+        key, slash, subpath = subpath[1:].partition("/")
+        check_tailscale_user(request, cfg.data["auth"])
+        session = verify_session_token(request.cookies.get(COOKIE_NAME), cfg.data["auth"])
+        if not session or not hmac.compare_digest(key.encode("utf-8"), session_key(session, cfg.data["auth"], "wiki").encode("ascii")):
+            return HTMLResponse(OPEN_PAGE) if not session else RedirectResponse(f"/wiki-site/{quote(subpath)}", 307)
+        if not slash:
+            return RedirectResponse(f"/wiki-site/~{key}/", 307)
         if not mgr.status().get("running"):
             raise HTTPException(status_code=503, detail="KB Wiki is stopped. Click Start under Settings -> Background Jobs.")
         site_root = mgr.site_dir.resolve()

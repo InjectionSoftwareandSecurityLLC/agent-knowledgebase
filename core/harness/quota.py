@@ -1132,6 +1132,13 @@ def rank_options(
     return eligible, exhausted, unauth
 
 
+def rank_every_option(detected: list[dict], quotas: dict[str, dict], enabled_ids: list[str] | None = None) -> list[dict]:
+    """Every model, usable ones first. For resolve_combo and pick_fallback, which skip the unusable
+    ones themselves and can then say why ("exhausted until 10:20 PM") instead of "not available"."""
+    eligible, exhausted, unauth = rank_options(detected, quotas, enabled_ids, include_skipped=True)
+    return eligible + exhausted + unauth
+
+
 # Quota fallback: which stand-in may carry on a job when its agent is out of quota.
 # Knowledge work (the wiki, skills, citations) is held to the accuracy-first rule, so only
 # flagship/strong models; code can go to any capable model. Never: a model its adapter vetoes

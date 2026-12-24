@@ -87,7 +87,7 @@ if "DISK-PROBE" in PROMPT:
     # Then propose two throwaway folders for cleanup, as an agent would.
     script = cmd.split(" hook")[0]
     for name in ("yes", "no"):
-        folder = os.path.join(os.environ["KB_HARNESS_CONFIG_DIR"], "logs", f"kb-disk-probe-{name}")
+        folder = os.path.join(os.environ["KB_HARNESS_CONFIG_DIR"], "logs", f"kb-disk-probe-{name}-{os.getpid()}")  # its own each time: a "no" is remembered
         os.makedirs(folder, exist_ok=True)
         subprocess.run(f"{script} propose {folder} --why 'made by the UI check'", shell=True, capture_output=True)
     out({"type": "assistant", "message": {"content": [{"type": "text", "text": f"hook exit {r.returncode}"}]}})

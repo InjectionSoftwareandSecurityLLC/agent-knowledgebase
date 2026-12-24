@@ -197,6 +197,29 @@ Every optional step supports **Back** and **Skip** and can be configured later f
 4. **Tailscale & Host Service** *(skippable)* — private tailnet HTTPS + background startup.
 5. **Voice & Cloud Keys** *(skippable)* — one-click local LiveKit/Whisper/cloning install and optional Gemini/ElevenLabs/LiveKit Cloud keys.
 
+### Sign In to Your Other Apps with the Harness (`oidc_provider.py`)
+The harness can be the sign-in service (OpenID Connect) for apps you build, so they need no password of their own. It is off until you connect one:
+
+```bash
+kb-tool sso connect my-app --return-to http://localhost:3000/auth/callback   # prints the app's id and secret, once
+kb-tool sso list
+kb-tool sso disconnect my-app
+```
+
+Give the app the printed `issuer`, `client_id` and `client_secret`; any OpenID Connect library does the rest (authorization code with PKCE). If you open the harness at another address, such as your Tailscale one, add `--address https://host.tailnet.ts.net`. The app learns one random id for you and nothing else, so have it accept only that id (`your_id`).
+
+### Move to Another Machine (`move.py`)
+`kb-tool move` packs everything into one file: the knowledgebase, the projects in your `app_workspace`, uncommitted work, chats, and the harness's and agents' settings. macOS or Linux to macOS or Linux.
+
+```bash
+kb-tool move list                                          # what goes, how big, what stays
+kb-tool move pack                                          # makes ~/kb-move.tar.gz
+tar xzf kb-move.tar.gz && ./kb-move/restore                # on the new machine
+kb-tool move finish                                        # after signing in to what only you can
+```
+
+The file holds keys and sign-ins: send it over a private channel and delete both copies afterwards. SSH keys and anything in the macOS Keychain stay behind. Nothing already on the new machine is overwritten; it is renamed first.
+
 ---
 
 ## 2. Token & Context Efficiency Stack (Zero-Token by Design)
@@ -226,6 +249,8 @@ Every sub-harness runs with `kb-tool` (`core/harness/kb_cli.py`) injected on `PA
 - `kb-tool lint` · `kb-tool review` · `kb-tool parity` · `kb-tool filter-stats` · `kb-tool delegate`
 - `kb-tool disk status|review|propose|pending` (section 3.5)
 - `kb-tool linux-test [REPO]` (section 1)
+- `kb-tool test [REPO]` runs a Python project's test files side by side, slowest first
+- `kb-tool agents` (section 3.6) · `kb-tool sso` · `kb-tool move` (section 1)
 
 `tool_guard.py` enforces this in code across **every** adapter (Claude `PreToolUse`, Gemini `BeforeTool`, OpenCode plugin, Pi native extension, and `PATH` shims for `rg`/`grep`/`find` inside `PushGuardEnv`):
 - Broad raw sweeps over `wiki/` or `skills/` are blocked (exit 2) with the exact `kb-tool` replacement printed to stderr.
@@ -339,6 +364,7 @@ KB// Harness wraps 5 CLIs behind `BaseAdapter` (`core/harness/adapters/base.py`)
 
 - **Dockable Multi-Pane Workspace (`dock.js`):** Split any view right or down (Chat, Files/Vim editor, PTY Terminal, Command/Ops, Voice, Tasks board, Health & Git, Settings), drag gutters, drag headers to rearrange, maximize, and save per-device layouts (`Alt+1…8`, `Alt+\`).
 - **Native Mobile App Shell (`mobile_nav.js`, `native_ui.css`):** Below `820px`, switches to a phone-native shell with per-view headers, 2-level Chat push stack with edge-swipe back, bottom tab bar + swipe-to-dismiss **More** sheet, and installable PWA icons (`/manifest.webmanifest`).
+- **Your Scrolling Decides (`reading.js`):** Live updates never move what you are reading, in any view. A view follows the newest content only while you are at its newest end; otherwise a small **New** button appears and takes you there.
 - **Command / Ops View (`ops_api.py`, `ops.js`):** Live cards for every active turn showing workspace path, scope, session ID, prompt, active subagents (flagging any subagent that inherits the lead model without an explicit `model`), full command lines + working directories, held file claims, and descendant-only process stop (`SIGTERM` / Force).
 - **Integrated Authenticated KB// Wiki (`wiki_server.py`, `wiki_job.js`):** Under **Settings → Background Jobs → KB// Wiki**, click **Start**, **Rebuild**, or **Stop** to serve `_site/` directly at **`/wiki-site/`** behind Harness authentication (returns HTTP 503 when stopped). Works identically on macOS, Linux, Docker, and Tailscale Serve HTTPS with zero extra open ports.
 - **Dynamic Domain Themes (`themes.py`, `theme_cli.py`):** `kb-theme <domain>` recolors all connected screens in real time (`core` cyan, `engineering` green, `offensive_security` red, `defensive_security` blue). Reads `core/site/static/css/themes/*.css` plus custom themes in `~/.config/kb-harness/themes/`. Override or pin a custom accent in **Settings → Appearance**.
@@ -370,7 +396,8 @@ Under **Settings → Colab GPU** (also `kb-tool colab`, Pi `kb_colab`, and Voice
 
 ## 7. Security Model, Backups, Verification & Uninstall
 
-- **Authentication & Network:** Loopback-only (`127.0.0.1`), `scrypt` password hashing, optional RFC 6238 TOTP 2FA, signed `HttpOnly; SameSite=Strict` cookies, per-session CSRF tokens, WebSocket Origin validation, login rate limiting, and **Tailscale Serve** (private tailnet HTTPS — never Funnel) for remote/phone access.
+- **Authentication & Network:** Loopback-only (`127.0.0.1`), `scrypt` password hashing, optional RFC 6238 TOTP 2FA, signed `HttpOnly; SameSite=Strict` cookies, per-session CSRF tokens, WebSocket Origin validation, a page key beside the cookie, login rate limiting, and **Tailscale Serve** (private tailnet HTTPS — never Funnel) for remote/phone access.
+- **A stolen cookie opens nothing:** browsers send a cookie to every server on the same host name, whatever its port, so another web server on your machine would receive the harness's. Each request therefore also needs a key that is kept in the page's own storage, which only the harness's own pages can read (`auth.py`, `page_key.js`).
 - **Backup & Migration (`backup.py`):** Under **Settings → Backup & Migration**, export a portable `.tar.gz` (config, safe online SQLite backup of `harness.db`, journals, review queue, `wiki/`, `skills/`, `core/` working files) and import it on any new machine with path-traversal/symlink rejection and `0600` secret permissions.
 - **Automated Verification Suites:**
   - Unit tests: `.venv/bin/python -m pip install -e '.[dev]'` once, then `.venv/bin/python -m pytest core/harness/*_tests.py`. Tests that need the optional voice packages are skipped without them.

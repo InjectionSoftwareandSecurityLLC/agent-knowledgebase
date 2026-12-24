@@ -154,7 +154,13 @@ class CrossPlatformAndAbstractionTests(unittest.TestCase):
                     json={"password": "test-password-12345", "enable_totp": False},
                 )
                 self.assertEqual(r.status_code, 200, r.text)
+                client.headers["X-KB-Page-Key"] = r.headers["X-KB-Page-Key"]  # as static/page_key.js does
                 self.assertIn("| app_workspace | `~/my-apps` |", state.read_text(encoding="utf-8"), "blank keeps the choice")
+                again = client.post("/api/setup/init", json={"password": "test-password-12345", "enable_totp": False},
+                                    headers={"X-CSRF-Token": r.json()["csrf_token"]})
+                self.assertEqual(again.status_code, 200, "the wizard's step back and save again")
+                r = again
+                client.headers["X-KB-Page-Key"] = r.headers["X-KB-Page-Key"]
                 r = client.post("/api/settings/persona", json={"name": "Ada", "aliases": ["Hey Ada"]},
                                 headers={"X-CSRF-Token": r.json()["csrf_token"]})
                 self.assertEqual(r.status_code, 200, r.text)
@@ -168,6 +174,23 @@ class CrossPlatformAndAbstractionTests(unittest.TestCase):
                         continue
                     resp = client.get(path)
                     self.assertLess(resp.status_code, 500, f"5xx on GET {path}: {resp.text[:200]}")
+
+    def test_agent_programs_install_without_root_where_npm_belongs_to_root(self):
+        from core.harness.adapters import _installer as inst
+
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ), mock.patch.object(inst.Path, "home", return_value=Path(td) / "me"), \
+                mock.patch.object(inst.sys, "platform", "linux"):
+            os.environ.pop("NPM_CONFIG_PREFIX", None)
+            modules = Path(td, "usr/lib/node_modules")
+            modules.mkdir(parents=True)
+            npm = str(Path(td, "usr/bin/npm"))
+            allow = "--allow-scripts=@anthropic-ai/claude-code"  # npm 12 leaves a stub without it
+            with mock.patch.object(inst, "_find_npm", return_value=npm):
+                self.assertEqual(inst._install_plan("claude")["argv"], [npm, "install", "-g", allow, "@anthropic-ai/claude-code"])
+                with mock.patch.object(inst.os, "access", return_value=False):
+                    plan = inst._install_plan("claude")
+            self.assertEqual(plan["argv"], [npm, "install", "-g", "--prefix", str(Path(td, "me/.local")), allow, "@anthropic-ai/claude-code"])
+            self.assertIn("--prefix ~/.local", plan["install_cmd"])
 
     def test_adapter_installer_plans_cross_platform(self):
         from core.harness.adapters import _installer as inst
