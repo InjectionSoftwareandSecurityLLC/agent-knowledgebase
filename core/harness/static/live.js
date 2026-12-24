@@ -168,8 +168,14 @@
   function followOpenChat() {
     const a = A();
     const sid = a.currentSessionId ? a.currentSessionId() || "" : "";
-    if (!sid || sid === st.lastOpen) return;
-    st.lastOpen = sid; st.openedAt = Date.now();
+    if (!sid) return;
+    const listed = (a.sessions ? a.sessions() : []).some((s) => s.id === sid);
+    // A chat opened the moment it was created may not be in the list yet: follow it once it is,
+    // unless you picked another chat in the meantime.
+    const late = sid === st.unlisted && listed && !(st.pickedAt > st.openedAt);
+    if (sid === st.lastOpen && !late) return;
+    if (sid !== st.lastOpen) { st.lastOpen = sid; st.openedAt = Date.now(); }
+    st.unlisted = listed ? "" : sid;
     if (live() || st.connecting) return;  // mid-call the target only changes when you say so
     selectSid(sid);
     render();

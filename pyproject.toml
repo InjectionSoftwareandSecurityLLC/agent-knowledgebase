@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kb-harness"
-version = "0.1.0"
+version = "1.0.0"
 description = "Plain-Markdown agent knowledgebase, static wiki generator, and multi-CLI KB Harness."
 readme = "README.md"
 license = {text = "MIT"}
@@ -44,6 +44,7 @@ voice = [
 ]
 dev = [
   "pytest>=8.0",
+  "httpx2>=2.0",
   "websockets>=12.0",
 ]
 

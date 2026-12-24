@@ -23,17 +23,25 @@ Run the full local validation suite:
 # 2. Skill size & quality lint
 .venv/bin/python core/skills/integrity/skill_lint.py
 
-# 3. KB Harness unit tests
-.venv/bin/python -m unittest \
-  core/harness/guard_and_journal_tests.py \
-  core/harness/efficiency_and_recall_tests.py \
-  core/harness/routing_and_costs_tests.py \
-  core/harness/colab_gpu_tests.py \
-  core/harness/wiki_server_tests.py \
-  core/harness/commit_own_tests.py
+# 3. KB Harness unit tests (install the test packages once)
+.venv/bin/python -m pip install -e '.[dev]'
+.venv/bin/python -m pytest core/harness/*_tests.py
+
+# 3b. The same tests on x64 Linux (needs Docker)
+.venv/bin/python -m core.harness.linux_test . --cmd "pytest -q core/harness/*_tests.py"
 
 # 4. Secret / leak scan
 python3 core/skills/share/share.py --oss --worktree --dry-run --strict-leaks
 ```
 
 All checks must pass with zero errors and zero leaks.
+
+## Versions
+
+Releases follow [Semantic Versioning](https://semver.org), and every update published to `main` is a release with its own `vX.Y.Z` tag:
+
+- **MAJOR:** something existing setups must change for (a removed command, a moved folder, a config format that isn't migrated).
+- **MINOR:** new features, skills or articles that break nothing.
+- **PATCH:** fixes and corrections, including docs.
+
+The version lives in `pyproject.toml` and matches the tag.

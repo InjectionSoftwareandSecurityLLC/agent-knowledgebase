@@ -92,7 +92,11 @@ class TestKbCliAndPreRouter(unittest.TestCase):
         self.assertTrue(meta["ok"])
         self.assertIn("headings", meta)
 
-        tasks = kb_cli.cmd_tasks(KB_ROOT, status="all")
+        # Its own task list: a fresh clone has no core/tasks.md until setup creates it.
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "core").mkdir()
+            (Path(td) / "core" / "tasks.md").write_text("# Tasks\n\n## Now\n- [ ] Example\n", encoding="utf-8")
+            tasks = kb_cli.cmd_tasks(Path(td), status="all")
         self.assertTrue(tasks["ok"])
         self.assertGreaterEqual(tasks["item_count"], 1)
 
@@ -149,7 +153,7 @@ class TestToolGuard(unittest.TestCase):
         with PushGuardEnv(allow_push=False, req=req) as env:
             # kb-tool runs cleanly via PATH shim
             r_ok = subprocess.run(
-                ["kb-tool", "tasks", "--status", "waiting", "--json"],
+                ["kb-tool", "read", "AGENTS.md", "--meta-only", "--json"],
                 cwd=str(KB_ROOT),
                 env=env,
                 capture_output=True,

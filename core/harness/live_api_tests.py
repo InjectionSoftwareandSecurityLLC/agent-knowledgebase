@@ -520,6 +520,11 @@ def test_pronounce_for_tts_developer_text():
         "Switched F 5 T T S M L X to M L X audio for OH-sint and jason."
     assert pronounce_for_tts("Check README.md now.") == "Check README dot M D now."
 
+
+def test_sentence_tokenizer_keeps_file_names_whole():
+    pytest.importorskip("livekit.agents")  # the optional voice packages
+    from .voice import pronounce_for_tts
+
     # LiveKit's StreamAdapter tokenizer must NOT split filenames like README.md / zlive.json on '.'
     from .livekit_agent.local_plugins import CodeSafeSentenceTokenizer
     tok = CodeSafeSentenceTokenizer()
@@ -531,9 +536,15 @@ def test_pronounce_for_tts_developer_text():
     ]
 
 
-def test_custom_voice_engine_selection_and_cache_isolation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("apple, engines", [
+    (True, ["chatterbox", "qwen3", "f5"]),
+    (False, ["chatterbox_torch", "pocket", "f5_torch"]),
+])
+def test_custom_voice_engine_selection_and_cache_isolation(tmp_path, monkeypatch, apple, engines):
     from .livekit_agent import custom_voice
 
+    first, missing, other = engines
+    monkeypatch.setattr(custom_voice, "is_apple_silicon", lambda: apple)
     monkeypatch.setenv("KB_CUSTOM_VOICE_DIR", str(tmp_path / "cv"))
     vdir = tmp_path / "cv" / "voices" / "testvoice"
     vdir.mkdir(parents=True)
@@ -541,36 +552,36 @@ def test_custom_voice_engine_selection_and_cache_isolation(tmp_path, monkeypatch
     ref_wav.write_bytes(b"RIFF" + b"\x00" * 40)
     (vdir / "ref.txt").write_text("hello world", encoding="utf-8")
     (vdir / "meta.json").write_text(json.dumps({"id": "testvoice", "name": "Test", "duration_s": 5.0}), encoding="utf-8")
-    monkeypatch.setattr(custom_voice, "engine_installed", lambda eid: eid in {"chatterbox", "f5"})
+    monkeypatch.setattr(custom_voice, "engine_installed", lambda eid: eid in {first, other})
 
     client, *_ = make_client(tmp_path)
     h = {"x-test-auth": "1"}
 
     st = client.get("/api/livekit/custom-voice", headers=h).json()
-    assert st["engine"] == "chatterbox"
-    assert [e["id"] for e in st["engines"]] == ["chatterbox", "qwen3", "f5"]
+    assert st["engine"] == first
+    assert sorted(e["id"] for e in st["engines"]) == sorted(engines)
 
-    # Cache a phrase under chatterbox; switching to f5 must treat it as uncached
-    info = custom_voice._cache_entry_path("Checked zlive.json.", engine="chatterbox")
+    # Cache a phrase under the first engine; switching to the other must treat it as uncached
+    info = custom_voice._cache_entry_path("Checked zlive.json.", engine=first)
     assert info is not None
-    custom_voice._write_cache_pcm(info[0], info[1], info[2], custom_voice.DEFAULT_STEPS, 1.0, b"\x01\x02" * 100, engine="chatterbox")
-    assert custom_voice.is_phrase_cached("Checked zlive.json.", engine="chatterbox") is True
-    assert custom_voice.is_phrase_cached("Checked zlive.json.", engine="f5") is False
+    custom_voice._write_cache_pcm(info[0], info[1], info[2], custom_voice.DEFAULT_STEPS, 1.0, b"\x01\x02" * 100, engine=first)
+    assert custom_voice.is_phrase_cached("Checked zlive.json.", engine=first) is True
+    assert custom_voice.is_phrase_cached("Checked zlive.json.", engine=other) is False
 
     # Switch engine via API
-    r = client.post("/api/livekit/custom-voice/engine", headers=h, json={"engine": "f5"})
-    assert r.status_code == 200 and r.json()["engine"] == "f5"
-    assert custom_voice.active_engine() == "f5"
+    r = client.post("/api/livekit/custom-voice/engine", headers=h, json={"engine": other})
+    assert r.status_code == 200 and r.json()["engine"] == other
+    assert custom_voice.active_engine() == other
     assert custom_voice.is_phrase_cached("Checked zlive.json.") is False
 
-    # Switch back to chatterbox -> cached again
-    r2 = client.post("/api/livekit/custom-voice/engine", headers=h, json={"engine": "chatterbox"})
-    assert r2.status_code == 200 and r2.json()["engine"] == "chatterbox"
+    # Switch back -> cached again
+    r2 = client.post("/api/livekit/custom-voice/engine", headers=h, json={"engine": first})
+    assert r2.status_code == 200 and r2.json()["engine"] == first
     assert custom_voice.is_phrase_cached("Checked zlive.json.") is True
 
     # Unknown or uninstalled engine rejected with 400
     assert client.post("/api/livekit/custom-voice/engine", headers=h, json={"engine": "bogus"}).status_code == 400
-    assert client.post("/api/livekit/custom-voice/engine", headers=h, json={"engine": "qwen3"}).status_code == 400
+    assert client.post("/api/livekit/custom-voice/engine", headers=h, json={"engine": missing}).status_code == 400
 
 
 def test_wake_templates_sync_round_trip(tmp_path):
@@ -611,6 +622,7 @@ def test_wake_templates_sync_round_trip(tmp_path):
 
 
 def test_hermes_text_chat_endpoint_routes_and_returns_history(tmp_path, monkeypatch):
+    pytest.importorskip("livekit.agents")  # the optional voice packages
     from .livekit_agent import config as lk_config, text_chat
 
     monkeypatch.setattr(

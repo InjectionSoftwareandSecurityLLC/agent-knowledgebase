@@ -174,6 +174,21 @@ python3 core/skills/setup/install.py --venv
   - `python -m core.harness.server tailscale --port 8787` — configure private Tailscale Serve HTTPS.
   - `python -m core.harness.server service --install` — install macOS `launchd` (`~/Library/LaunchAgents/com.kb.harness.plist`) or Linux `systemd --user` (`~/.config/systemd/user/kb-harness.service`).
 
+### Testing on Linux from Any Machine (`linux_test.py`)
+A pass on macOS says nothing about Linux. `kb-tool linux-test` copies a project into throwaway containers and runs its tests there as a normal user. It needs Docker, and it works on any project, not only this one:
+
+```bash
+kb-tool linux-test [REPO]                      # x64 Arch Linux (emulated, so slower, on Apple silicon)
+kb-tool linux-test [REPO] --docker             # also inside a real Linux Docker daemon
+kb-tool linux-test [REPO] --images tag1,tag2   # the same, with local images your tests need
+```
+
+- Python, Node, Go and Rust projects are recognised. For anything else, pass `--cmd`, and `--setup` or `--packages` if the tests need something installed.
+- It copies what git tracks plus new files git doesn't ignore, so an ignored `.env` stays behind. The project folder is never changed.
+- Containers and downloaded images are removed afterwards; `--keep-images` keeps the images for the next run.
+- Exit codes: `0` passed, `1` tests failed, `2` the tests couldn't run.
+- It doesn't cover a desktop session, an unlocked keyring or a GPU. The usual macOS and Linux differences are listed in [`platforms.md`](../core/conventions/platforms.md).
+
 ### 5-Step Browser Setup Wizard
 Every optional step supports **Back** and **Skip** and can be configured later from **Settings** or **Voice**:
 1. **Password (or Import KB Backup `.tar.gz`)** — scrypt password setup, or one-click full restore from another machine.
@@ -209,6 +224,8 @@ Every sub-harness runs with `kb-tool` (`core/harness/kb_cli.py`) injected on `PA
 - `kb-tool journal list|show|start|checkpoint|park|resolve|finish`
 - `kb-tool recall <query> | import | reindex | stats`
 - `kb-tool lint` · `kb-tool review` · `kb-tool parity` · `kb-tool filter-stats` · `kb-tool delegate`
+- `kb-tool disk status|review|propose|pending` (section 3.5)
+- `kb-tool linux-test [REPO]` (section 1)
 
 `tool_guard.py` enforces this in code across **every** adapter (Claude `PreToolUse`, Gemini `BeforeTool`, OpenCode plugin, Pi native extension, and `PATH` shims for `rg`/`grep`/`find` inside `PushGuardEnv`):
 - Broad raw sweeps over `wiki/` or `skills/` are blocked (exit 2) with the exact `kb-tool` replacement printed to stderr.
@@ -258,6 +275,18 @@ Long multi-stage jobs don't have to restart from scratch on failure or interrupt
 ### 3.4 Guardrails & Post-Write Auto-Gate (`PushGuardEnv`, `concurrency.py`)
 - **Git Push Guardrail:** Every adapter runs inside `PushGuardEnv` (`adapters/base.py`), which wraps `git` on `PATH` and blocks `git push`, `git push --force`, `git reset --hard`, and `git clean -f` unless explicitly authorized for that turn.
 - **Post-Write Integrity Gate:** After KB writes, `concurrency.py` automatically runs `integrity_check.py --quick` and `install.py --check` and displays the exact pass/error status in the UI banner.
+
+### 3.5 Disk Watchdog & Approved Cleanup (`disk_watchdog.py`, `disk_cleanup.py`)
+Agents fill disks: builds, browser profiles, container images and test copies pile up unnoticed. Below **10 GB** free, all agent work halts until you have reviewed a cleanup:
+- **One shared halt:** running turns stop, and queued messages, auto-resumes, subagents and gates wait. The halt stays on even if space comes back by itself.
+- **Agents may look but not delete.** They run `kb-tool disk review` to size the usual leak spots, then `kb-tool disk propose PATH... --why "..."` to put items in front of you.
+- **You decide item by item.** Tick what may go on the banner and confirm, or press **Keep**. Only the items you ticked are deleted. `kb-tool disk pending` shows what is waiting and your answers.
+- **Only you clear the halt**, with **Resume work** on the banner or `python3 core/harness/disk_watchdog.py resume` in your own terminal. It needs 15 GB free, so the halt doesn't come straight back.
+- **Early warning:** below 20 GB, agents are told not to start large downloads or builds. After each turn the harness also lists anything over 50 MB that turn left in the temp folders.
+
+Change the limits in `config.json` under `maintenance`: `disk_halt_gb`, `disk_warn_gb` and `disk_resume_margin_gb`.
+
+**What it doesn't cover:** Claude Code and Antigravity sessions you start in a plain terminal, unless you add `python3 -I <repo>/core/harness/disk_watchdog.py hook` as a pre-tool hook in their own settings. The full rule is in [`host_resources.md`](../core/conventions/host_resources.md).
 
 ---
 
@@ -333,7 +362,7 @@ Under **Settings → Colab GPU** (also `kb-tool colab`, Pi `kb_colab`, and Voice
 - **Authentication & Network:** Loopback-only (`127.0.0.1`), `scrypt` password hashing, optional RFC 6238 TOTP 2FA, signed `HttpOnly; SameSite=Strict` cookies, per-session CSRF tokens, WebSocket Origin validation, login rate limiting, and **Tailscale Serve** (private tailnet HTTPS — never Funnel) for remote/phone access.
 - **Backup & Migration (`backup.py`):** Under **Settings → Backup & Migration**, export a portable `.tar.gz` (config, safe online SQLite backup of `harness.db`, journals, review queue, `wiki/`, `skills/`, `core/` working files) and import it on any new machine with path-traversal/symlink rejection and `0600` secret permissions.
 - **Automated Verification Suites:**
-  - Unit tests: `guard_and_journal_tests.py`, `efficiency_and_recall_tests.py`, `routing_and_costs_tests.py`, `colab_gpu_tests.py`, `wiki_server_tests.py`, `commit_own_tests.py`, `cross_platform_tests.py`, `live_api_tests.py`.
+  - Unit tests: `.venv/bin/python -m pip install -e '.[dev]'` once, then `.venv/bin/python -m pytest core/harness/*_tests.py`. Tests that need the optional voice packages are skipped without them.
   - Headless browser UI checks: `.venv/bin/python -m core.harness.ui_check` (disposable server + Chrome desktop & phone emulation, zero tokens via `fake_claude.py`).
   - Wake-word & real-call checks: `wake_check.py` and `live_check.py`.
 - **Clean Uninstall:** Run `python3 core/skills/setup/install.py --uninstall --dry-run` to preview, then `--uninstall` (or `--uninstall --keep-repo`). See [`QUICKSTART.md`](QUICKSTART.md#4-clean-uninstall).
