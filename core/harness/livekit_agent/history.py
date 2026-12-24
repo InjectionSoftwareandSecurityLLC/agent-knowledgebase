@@ -86,6 +86,12 @@ def record(turn_id: str, you: str, hermes: str, route: str) -> None:
     _update(change)
 
 
+def remove(turn_ids) -> None:
+    """Drop some exchanges (`kb-tool forget`)."""
+    gone = set(turn_ids)
+    _update(lambda items: [x for x in items if x.get("id") not in gone])
+
+
 def clear() -> None:
     _update(lambda items: [])
 

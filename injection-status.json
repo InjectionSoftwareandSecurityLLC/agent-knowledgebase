@@ -1,11 +1,11 @@
 {
     "name": "Agent Knowledgebase",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "platform": "all-desktop",
     "progress": "100%",
     "state": "done",
     "released": true,
-    "release_version": "1.1.1",
+    "release_version": "1.1.2",
     "download_url": "https://github.com/InjectionSoftwareandSecurityLLC/agent-knowledgebase",
     "featured": true,
     "featured_image": "https://raw.githubusercontent.com/InjectionSoftwareandSecurityLLC/agent-knowledgebase/main/assets/banner.svg"

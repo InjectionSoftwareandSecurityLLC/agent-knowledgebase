@@ -119,6 +119,10 @@ class SessionStore:
             if "compacted" not in mcols:
                 conn.execute("ALTER TABLE messages ADD COLUMN compacted INTEGER NOT NULL DEFAULT 0")
 
+            # What the user erased for good (forget.py), so an import doesn't bring it back: a
+            # chat's id in the tool it came from, or a voice exchange's turn id.
+            conn.execute("CREATE TABLE IF NOT EXISTS forgotten (kind TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (kind, key))")
+
             # Phase 4: derived FTS5 index over message text (rebuildable via `kb-tool recall reindex`).
             conn.execute(
                 """
@@ -247,10 +251,33 @@ class SessionStore:
         """Archive by default; permanently purge rows + FTS5 entries only when `permanent=True`."""
         if not permanent:
             return self.archive_session(sid)
+        runs = self.harness_run_ids(sid)
         with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT source, external_id FROM sessions WHERE id = ?", (sid,)).fetchone()
+            if row and row["source"] == "voice":  # one endless chat: only what was said so far
+                conn.execute("INSERT OR IGNORE INTO forgotten SELECT 'turn', json_extract(meta_json, '$.turn_id') FROM messages "
+                             "WHERE session_id = ? AND json_extract(meta_json, '$.turn_id') IS NOT NULL", (sid,))
+            elif row:
+                keys = runs | ({row["external_id"].split("/")[-1]} - {""})
+                conn.executemany("INSERT OR IGNORE INTO forgotten VALUES ('chat', ?)", [(k,) for k in keys])
             conn.execute("DELETE FROM messages_fts WHERE session_id = ?", (sid,))
             cur = conn.execute("DELETE FROM sessions WHERE id = ?", (sid,))
             return cur.rowcount > 0
+
+    def subagent_chats(self, sid: str) -> list[str]:
+        """Imported chats of the subagents this chat started, at any depth."""
+        sess = self.get_session(sid) or {}
+        keys = self.harness_run_ids(sid) | ({str(sess.get("external_id") or "").split("/")[-1]} - {""})
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT id, external_id FROM sessions WHERE imported = 1 AND external_id LIKE '%/subagents/%'").fetchall()
+        return [r["id"] for r in rows if r["id"] != sid and keys & set(r["external_id"].split("/")[:-1])]
+
+    def forget_messages(self, sid: str, ids: list[int], turns: set[str]) -> None:
+        """Erase some messages of the voice chat and note their exchanges (forget.py)."""
+        with self._lock, self._connect() as conn:
+            conn.executemany("INSERT OR IGNORE INTO forgotten VALUES ('turn', ?)", [(t,) for t in turns])
+            conn.executemany("DELETE FROM messages_fts WHERE rowid = ?", [(i,) for i in ids])
+            conn.executemany("DELETE FROM messages WHERE session_id = ? AND id = ?", [(sid, i) for i in ids])
 
     def add_message(
         self,
@@ -729,6 +756,11 @@ class SessionStore:
         u_at = updated_at or c_at
 
         with self._lock, self._connect() as conn:
+            gone = {(r[0], r[1]) for r in conn.execute("SELECT kind, key FROM forgotten")}
+            if gone:
+                messages = [m for m in messages if ("turn", (m.get("meta") or {}).get("turn_id")) not in gone]
+                if not messages or any(("chat", part) in gone for part in external_id.split("/")):
+                    return {"action": "forgotten", "messages": 0}
             row = conn.execute(
                 "SELECT id, updated_at FROM sessions WHERE source = ? AND external_id = ?",
                 (source, external_id),
@@ -819,12 +851,12 @@ class SessionStore:
             (old["id"], content, sid, old["role"]),
         )
 
-    def harness_run_ids(self) -> set[str]:
-        """The CLI session ids this harness's own chats have used: those chats are here already."""
+    def harness_run_ids(self, sid: str = "") -> set[str]:
+        """The CLI session ids this harness's own chats (or one of them) have used: those chats are here already."""
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT backend_session_id FROM sessions WHERE imported = 0 AND backend_session_id <> '' "
+                "SELECT backend_session_id FROM sessions WHERE imported = 0 AND backend_session_id <> '' AND ? IN ('', id) "
                 "UNION SELECT json_extract(meta_json, '$.backend_sid') FROM messages "
-                "WHERE json_extract(meta_json, '$.backend_sid') IS NOT NULL"
+                "WHERE json_extract(meta_json, '$.backend_sid') IS NOT NULL AND ? IN ('', session_id)", (sid, sid)
             ).fetchall()
         return {Path(str(r[0])).stem for r in rows}

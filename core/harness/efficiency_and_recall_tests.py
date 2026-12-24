@@ -393,6 +393,62 @@ class RecallAndImportTests(unittest.TestCase):
             self.assertEqual([m["content"] for m in store.list_messages(first["session_id"])],
                              ["yes", "Working on it, done.", "yes", "Bye"])
 
+    def test_forget_erases_one_conversation_for_good(self):
+        from core.harness import forget
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            store = SessionStore(root / "harness.db")
+            voice = root / "voice_history.json"
+            day = 1_798_000_000
+            said = [("a1", day, "my zebra secret"), ("a2", day + 60, "more about it"), ("b1", day + 90_000, "the weather")]
+            voice.write_text(json.dumps({"exchanges": [
+                {"id": i, "t": t, "route": "general", "you": y, "hermes": f"reply {i}"} for i, t, y in said]}), encoding="utf-8")
+            proj = root / "claude/p"
+            (proj / "run1/subagents").mkdir(parents=True)
+            for name, text in (("term1", "terminal walrus"), ("run1", "native walrus"), ("run1/subagents/agent-1", "sub walrus")):
+                (proj / f"{name}.jsonl").write_text(json.dumps({"type": "user", "timestamp": "2026-12-01T10:00:00Z", "cwd": "/work/p",
+                                                    "message": {"role": "user", "content": text}}) + "\n", encoding="utf-8")
+
+            def sync():
+                return import_all_sessions(store, sources=["voice", "claude"], skip_ids=store.harness_run_ids(),
+                                           source_paths={"voice": voice, "claude": root / "claude"})
+
+            native = store.create_session(title="native", workspace_id="kb", adapter="claude", model="m", mode="plan")
+            store.update_session(native["id"], backend_session_id="run1")
+            store.add_message(native["id"], "user", "native walrus")
+            sync()
+            os.environ["KB_VOICE_HISTORY"] = str(voice)
+            try:
+                found = forget.find(store, "zebra")
+                self.assertEqual([(f["source"], f["messages"]) for f in found], [("voice", 4)])  # not the next day's
+                ref = found[0]["ref"]
+                self.assertFalse(forget.remove(store, [ref])["removed"])
+                self.assertEqual(len(store.search_messages("zebra")), 1)
+                self.assertFalse(forget.remove(store, [ref.split(":")[0]], yes=True)["ok"])  # never the whole voice chat
+                self.assertFalse(forget.remove(store, ["nonsense"], yes=True)["ok"])
+
+                out = forget.remove(store, [ref], yes=True)
+                self.assertTrue(out["removed"] and out["scrubbed"])
+                self.assertNotIn("zebra", voice.read_text())
+                self.assertIn("the weather", voice.read_text())
+                for f in root.glob("harness.db*"):
+                    self.assertNotIn(b"zebra", f.read_bytes(), f.name)
+
+                self.assertEqual(len(forget.find(store, "walrus")), 3)
+                self.assertEqual(forget.remove(store, [native["id"]])["conversations"][0]["subagents"], 1)
+                self.assertTrue(forget.remove(store, [native["id"]], yes=True)["kept"])
+                left = forget.find(store, "walrus")
+                self.assertEqual([f["title"] for f in left], ["terminal walrus"])  # its subagent went with it
+                self.assertTrue(forget.remove(store, [left[0]["ref"]], yes=True)["kept"])
+                voice.write_text(json.dumps({"exchanges": [
+                    {"id": i, "t": t, "route": "general", "you": y, "hermes": f"reply {i}"} for i, t, y in said]}), encoding="utf-8")
+                sync()  # even from a source that still has it, nothing comes back
+                self.assertEqual(store.search_messages("zebra"), [])
+                self.assertEqual([h["session_title"] for h in store.search_messages("walrus")], [])
+                self.assertEqual(len(store.search_messages("weather")), 1)
+            finally:
+                os.environ.pop("KB_VOICE_HISTORY", None)
+
     def test_background_import_reads_only_what_it_should(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

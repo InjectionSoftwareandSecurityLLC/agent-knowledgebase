@@ -10,6 +10,7 @@ with fast, structured queries and durable workflows:
   kb-tool journal list [--workflow W] [--limit N] [--json]
   kb-tool journal show <run_id> [--json]
   kb-tool journal resolve <run_id> <signal> <value> [--json]
+  kb-tool forget WORDS... | --remove REF... [--yes]   (erase a conversation for good)
   kb-tool disk [status|review [--deep]|propose PATH... --why TEXT|pending] [--json]
   kb-tool test [REPO] [-j JOBS] [--alone GLOB] [--json] [FILE...]
   kb-tool linux-test [REPO] [--cmd CMD] [--setup CMD] [--docker] [--images TAGS] [--json]
@@ -408,6 +409,25 @@ def _print_human(cmd: str, res: dict[str, Any]) -> None:
             print(f"Rebuilt FTS5 index: {res['indexed']} messages indexed.")
         else:
             print(json.dumps(res, indent=2))
+    elif cmd == "forget":
+        rows = res.get("found", res.get("conversations")) or []
+        if "found" in res:
+            print(f"{len(rows)} conversation(s) mention it. Nothing was removed." if rows else "No conversation mentions it.")
+        else:
+            print("Erased for good:" if res["removed"] else "Would be erased for good (add --yes to do it):")
+        for r in rows:
+            print(f"- {r['ref']}  [{r['source']}] {r['title']}: {r['messages']} messages, {str(r.get('from', ''))[:16]} to {str(r.get('to', ''))[:16]}")
+            print(f"  starts: {r.get('starts', '')}")
+            if r.get("subagents"):
+                print(f"  with the chats of {r['subagents']} subagent(s)")
+            if r.get("match"):
+                print(f"  match:  {' '.join(r['match'].split())}")
+        if res.get("removed"):
+            if not res["scrubbed"]:
+                print("The database was busy, so traces of the text may remain in its file: run the same kind of removal again later.")
+            for k in res["kept"]:
+                print(f"Not touched: {k}")
+            print("Not touched: backups, such as Time Machine, and other chats that quoted it (their work logs too).")
     elif cmd == "filter-stats":
         print(f"Tool filter: {res.get('events', 0)} filtered runs, "
               f"saved {res.get('saved_chars', 0)}/{res.get('orig_chars', 0)} chars ({res.get('saved_pct', 0.0)}%)")
@@ -599,6 +619,13 @@ def main(argv: list[str] | None = None) -> int:
     p_rec.add_argument("--no-imported", action="store_true", help="Search native harness chats only.")
     p_rec.add_argument("--dry-run", action="store_true", help="For `import`: scan without writing to harness.db.")
     p_rec.add_argument("--no-subagents", action="store_true", help="For `import`: exclude Claude subagent logs.")
+
+    p_forget = sub.add_parser("forget", parents=[common], help="Find a past conversation and erase it from harness.db for good. Agents: only what the user asked to erase, after showing them the list.")
+    p_forget.add_argument("terms", nargs="*", help="Words from the conversation: lists the ones that match, removes nothing.")
+    p_forget.add_argument("--remove", nargs="+", metavar="REF", default=[], help="Conversations to erase, as listed. Without --yes it only shows them.")
+    p_forget.add_argument("--yes", action="store_true", help="Really erase them. This can't be undone.")
+    p_forget.add_argument("--source", default="", help="Only this source (voice, harness, claude, ...).")
+    p_forget.add_argument("--limit", type=int, default=10)
 
     sub.add_parser("filter-stats", parents=[common], help="Show tool-output filtering before/after savings.")
 
@@ -860,6 +887,16 @@ def main(argv: list[str] | None = None) -> int:
                 include_imported=not args.no_imported,
             )
             res = {"ok": True, "query": q, "count": len(hits), "hits": hits}
+    elif args.cmd == "forget":
+        from core.harness import forget
+
+        st = SessionStore(Path(os.environ.get("KB_HARNESS_CONFIG_DIR") or DEFAULT_CONFIG_DIR) / "harness.db")
+        if args.remove and not args.terms:
+            res = forget.remove(st, args.remove, yes=args.yes)
+        elif args.terms and not args.remove:
+            res = {"ok": True, "found": forget.find(st, " ".join(args.terms), source=args.source, limit=args.limit)}
+        else:
+            res = {"ok": False, "error": "Give words to look for, or --remove REF."}
     elif args.cmd == "filter-stats":
         res = filter_stats()
     elif args.cmd == "colab":
