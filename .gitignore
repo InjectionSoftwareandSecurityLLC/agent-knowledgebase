@@ -3,3 +3,4 @@
 _site/
 __pycache__/
 core/harness/static/vendor/
+core/harness/pi_durable/node_modules/

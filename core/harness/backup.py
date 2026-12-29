@@ -306,6 +306,7 @@ def restore_backup_archive(
                 "installable": bool(info.get("installable")),
                 "install_cmd": info.get("install_cmd", ""),
                 "install_hint": info.get("install_hint", ""),
+                "recommended": bool(info.get("recommended")),
             })
         hint = ADAPTER_AUTH_HINTS.get(aid)
         if hint:

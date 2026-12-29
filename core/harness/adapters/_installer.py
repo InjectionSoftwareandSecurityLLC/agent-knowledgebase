@@ -5,14 +5,17 @@ Works across macOS, Linux, and Windows:
   - claude:   `npm i -g @anthropic-ai/claude-code`
   - gemini:   `npm i -g @google/gemini-cli`
   - pi:       `npm i -g @mariozechner/pi-coding-agent`
+  - pi-durable: `npm ci` inside `core/harness/pi_durable/` (Node 22.13+; recommended over pi)
   - agy:      manual install (Google Antigravity distribution)
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 NPM_PACKAGES: dict[str, str] = {
@@ -25,6 +28,28 @@ NPM_PACKAGES: dict[str, str] = {
 MANUAL_HINTS: dict[str, str] = {
     "agy": "Install the Antigravity CLI from your Google Antigravity distribution, then click Re-detect.",
 }
+
+# Adapters the UI marks as recommended (shown first, with this note); enabling stays the user's choice.
+RECOMMENDED: dict[str, str] = {
+    "pi-durable": (
+        "Recommended over Pi: uses the same Pi sign-ins (~/.pi/agent/auth.json) and adds crash-proof "
+        "SQLite checkpoints plus the KB's durable tools and jobs, which load automatically once installed."
+    ),
+}
+
+
+_PI_DURABLE_PLAN_CACHE: dict = {}
+
+
+def _pi_durable_runtime():
+    """Load `core/harness/pi_durable/install_runtime.py` (stdlib-only, shared with the setup script)."""
+    path = Path(__file__).resolve().parent.parent / "pi_durable" / "install_runtime.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("kb_pi_durable_install_runtime", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 MULTI_PROVIDERS: list[dict[str, str]] = [
     {"label": "Anthropic (ANTHROPIC_API_KEY)", "env_var": "ANTHROPIC_API_KEY", "url": "https://console.anthropic.com/settings/keys", "placeholder": "sk-ant-..."},
@@ -58,6 +83,15 @@ AUTH_SPECS: dict[str, dict] = {
         "key_label": "Provider API Key (optional)",
         "key_placeholder": "Select provider & paste key (optional — free Zen models work with no key)",
         "note": "Free zero-retention Zen models work immediately; pick a provider to save an API key or run `opencode auth login`.",
+    },
+    "pi-durable": {
+        "env_var": "ANTHROPIC_OAUTH_TOKEN",
+        "providers": MULTI_PROVIDERS,
+        "oauth_cmd": "pi auth login anthropic",
+        "key_url": "https://console.anthropic.com/settings/keys",
+        "key_label": "Anthropic OAuth / Provider API Key",
+        "key_placeholder": "sk-ant-...",
+        "note": "Uses ANTHROPIC_OAUTH_TOKEN (or Keychain fallback), ~/.pi/agent/auth.json (`pi auth login anthropic`), or provider API keys.",
     },
     "pi": {
         "env_var": "ANTHROPIC_API_KEY",
@@ -219,6 +253,33 @@ def _install_plan(adapter_id: str) -> dict:
             "missing_prereq": prereq,
         }
 
+    if aid == "pi-durable":
+        cached = _PI_DURABLE_PLAN_CACHE.get("plan")
+        if cached and time.monotonic() - _PI_DURABLE_PLAN_CACHE.get("at", 0.0) < 30:
+            return dict(cached)
+        rt = _pi_durable_runtime()
+        if rt is None:
+            return {
+                "installable": False,
+                "install_cmd": "",
+                "install_hint": "This copy has no core/harness/pi_durable/ runtime.",
+                "argv": None,
+                "missing_prereq": None,
+            }
+        st = rt.status()
+        plan = {
+            "installable": True,
+            "install_cmd": st["install_cmd"],
+            "install_hint": st["missing_prereq"] or "Installs the Pi Durable runtime into core/harness/pi_durable/.",
+            "argv": rt.install_argv(st["npm"]) if st["npm"] else None,
+            "cwd": str(rt.RUNTIME_DIR),
+            "timeout": rt.INSTALL_TIMEOUT,
+            "missing_prereq": st["missing_prereq"],
+        }
+        # Not-installed checks spawn `node` (version + node:sqlite probe); detect_all asks often.
+        _PI_DURABLE_PLAN_CACHE.update(plan=dict(plan), at=time.monotonic())
+        return plan
+
     pkg = NPM_PACKAGES.get(aid)
     if pkg:
         npm = _find_npm()
@@ -257,10 +318,13 @@ def _install_plan(adapter_id: str) -> dict:
 def install_spec(adapter_id: str) -> dict:
     """Public metadata attached to each adapter in detect_all()."""
     plan = _install_plan(adapter_id)
+    aid = (adapter_id or "").strip().lower()
     return {
         "installable": bool(plan["installable"]),
         "install_cmd": plan["install_cmd"],
         "install_hint": plan["install_hint"],
+        "recommended": aid in RECOMMENDED,
+        "recommended_note": RECOMMENDED.get(aid, ""),
     }
 
 
@@ -294,6 +358,7 @@ def _augment_process_path() -> None:
 
 def install_adapter(adapter_id: str, timeout: int = 180) -> dict:
     """Run the official installer for `adapter_id` and return structured status."""
+    _PI_DURABLE_PLAN_CACHE.clear()
     plan = _install_plan(adapter_id)
     if not plan["installable"]:
         return {
@@ -312,11 +377,13 @@ def install_adapter(adapter_id: str, timeout: int = 180) -> dict:
             "output": "",
         }
     try:
+        timeout = max(timeout, int(plan.get("timeout") or 0))
         r = subprocess.run(
             plan["argv"],
             capture_output=True,
             text=True,
             timeout=timeout,
+            cwd=plan.get("cwd") or None,
             env=dict(os.environ),
         )
     except subprocess.TimeoutExpired:

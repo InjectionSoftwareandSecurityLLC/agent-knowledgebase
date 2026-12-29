@@ -86,6 +86,7 @@ OSS_EXCLUDED_PATHS = (
     "core/site/static/css/themes/esoteric.css",
     "core/harness/factory_plugin.py",
     "core/harness/factory_plugin_tests.py",
+    "core/harness/factory_durable_ext.mjs",
     "core/harness/static/factory_ui.js",
     "core/harness/ui_checks/zfactory.json",
     "core/harness/terminal_disk_hooks.py",

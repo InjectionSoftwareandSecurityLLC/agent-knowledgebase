@@ -17,7 +17,11 @@ KB_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_DIR = Path(os.environ.get("KB_HARNESS_CONFIG_DIR", Path.home() / ".config" / "kb-harness"))
 DEFAULT_PORT = 8787
 DEFAULT_HOST = "127.0.0.1"
-BUILTIN_ADAPTERS = ("agy", "pi", "claude", "gemini", "opencode")
+BUILTIN_ADAPTERS = ("pi-durable", "agy", "pi", "claude", "gemini", "opencode")
+# Turned on (put first) the first time they're detected on an already-configured harness, e.g.
+# after the setup script or a manual `npm ci` installs them. Each is offered once: if the user
+# later switches it off, that choice stands.
+AUTO_ENABLE_ON_DETECT = ("pi-durable",)
 
 
 def ensure_private_dir(path: Path) -> Path:
@@ -163,9 +167,47 @@ class HarnessConfig:
         if not merged["auth"].get("session_secret"):
             merged["auth"]["session_secret"] = secrets.token_hex(32)
             needs_save = True
+        adp = merged.get("adapters")
+        if isinstance(adp, dict) and adp.pop("pi_durable_migrated", None):
+            # The 1.2.0 pre-release flag: that config already had its one pi-durable offer.
+            seen = list(adp.get("auto_enabled") or [])
+            if "pi-durable" not in seen:
+                adp["auto_enabled"] = seen + ["pi-durable"]
+            needs_save = True
         if needs_save:
             write_private_json(self.config_path, merged)
         return merged
+
+    def mark_auto_enable_seen(self, detected: list[dict]) -> None:
+        """Record auto-enable adapters the user just saw while choosing adapters (no save)."""
+        adp = self.data.setdefault("adapters", {})
+        seen = list(adp.get("auto_enabled") or [])
+        avail = {d.get("id") for d in detected if d.get("available")}
+        for aid in AUTO_ENABLE_ON_DETECT:
+            if aid in avail and aid not in seen:
+                seen.append(aid)
+        adp["auto_enabled"] = seen
+
+    def auto_enable_detected(self, detected: list[dict]) -> bool:
+        """Enable newly detected AUTO_ENABLE_ON_DETECT adapters once; True if the config changed."""
+        adp = self.data.get("adapters")
+        if not isinstance(adp, dict) or not adp.get("configured"):
+            return False
+        seen = list(adp.get("auto_enabled") or [])
+        enabled = list(adp.get("enabled") or [])
+        avail = {d.get("id") for d in detected if d.get("available")}
+        changed = False
+        for aid in AUTO_ENABLE_ON_DETECT:
+            if aid in avail and aid not in seen:
+                seen.append(aid)
+                if aid not in enabled:
+                    enabled.insert(0, aid)
+                changed = True
+        if changed:
+            adp["enabled"] = enabled
+            adp["auto_enabled"] = seen
+            self.save()
+        return changed
 
     def save(self) -> None:
         with self._lock:

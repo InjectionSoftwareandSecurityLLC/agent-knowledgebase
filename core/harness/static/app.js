@@ -464,6 +464,10 @@
       const auth = a.auth || {};
       const providers = Array.isArray(auth.providers) && auth.providers.length ? auth.providers : null;
       const authBadge = a.available && auth.auth_configured ? ` <span class="pill ok">key saved</span>` : "";
+      const recBadge = a.recommended ? ` <span class="pill rec" title="${escapeHtml(a.recommended_note || "")}">recommended</span>` : "";
+      const recNote = a.recommended && a.recommended_note
+        ? `<div class="small" style="margin-top:2px;color:var(--accent)">${escapeHtml(a.recommended_note)}</div>`
+        : "";
       const providerPicker = providers
         ? `<select class="adapter-provider-select" aria-label="API key provider" style="max-width:220px">${providers.map((p) =>
             `<option value="${escapeHtml(p.env_var)}" data-url="${escapeHtml(p.url || "")}" data-ph="${escapeHtml(p.placeholder || p.env_var)}">${escapeHtml(p.label)}</option>`
@@ -495,8 +499,9 @@
       row.innerHTML = `
         <input type="checkbox" value="${escapeHtml(a.id)}" ${checked ? "checked" : ""} />
         <div style="flex:1;min-width:0">
-          <div><strong>${escapeHtml(a.display_name)}</strong> ${badge}${authBadge}</div>
+          <div><strong>${escapeHtml(a.display_name)}</strong> ${badge}${recBadge}${authBadge}</div>
           <div class="muted small">${escapeHtml(a.description)}</div>
+          ${recNote}
           ${installAction}
           ${authPanel}
         </div>
@@ -1106,7 +1111,7 @@
       html += `<div class="small" style="margin-top:8px"><strong>Tools to install on this host:</strong></div><div style="display:grid;gap:6px;margin-top:4px">`;
       for (const a of missing) {
         html += `<div class="check-row" style="align-items:center;justify-content:space-between">
-          <span><strong>${escapeHtml(a.display_name || a.id)}</strong>${a.install_cmd ? ` <code class="small muted">${escapeHtml(a.install_cmd)}</code>` : ""}</span>
+          <span><strong>${escapeHtml(a.display_name || a.id)}</strong>${a.recommended ? ` <span class="pill rec">recommended</span>` : ""}${a.install_cmd ? ` <code class="small muted">${escapeHtml(a.install_cmd)}</code>` : ""}</span>
           ${a.installable ? `<button type="button" class="btn primary xs imp-install-btn" data-aid="${escapeHtml(a.id)}">Install</button>` : `<span class="muted small">${escapeHtml(a.install_hint || "Manual install")}</span>`}
         </div>`;
       }

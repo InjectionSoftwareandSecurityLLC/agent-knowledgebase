@@ -4,12 +4,14 @@
 Safe to run repeatedly. Never overwrites files it did not create.
 
 Usage:
-  python3 core/skills/setup/install.py [--check] [--venv] [--with-pdf] [--with-voice] [--target all|claude|antigravity|gemini|pi]
+  python3 core/skills/setup/install.py [--check] [--venv] [--with-pdf] [--with-voice] [--with-pi-durable | --no-pi-durable]
+                                      [--target all|claude|antigravity|gemini|pi|pi-durable|opencode]
   python3 core/skills/setup/install.py --uninstall [--keep-repo] [--dry-run] [--yes]
 """
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -313,6 +315,65 @@ def ensure_venv(kb_root: Path, with_pdf: bool = False, with_voice: bool = False)
                 subprocess.run([str(vpy), "-m", "pip", "install", "--quiet", "-r", str(rp)], check=True)
 
 
+def _load_pi_durable_runtime(kb_root: Path):
+    """The stdlib-only helper shared with the harness installer, or None in an export without it."""
+    path = kb_root / "core" / "harness" / "pi_durable" / "install_runtime.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("kb_pi_durable_install_runtime", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+PI_DURABLE_PITCH = (
+    "Pi Durable is recommended over plain Pi: same Pi sign-ins (~/.pi/agent/auth.json), plus crash-proof "
+    "SQLite checkpoints and the KB's durable tools and jobs (kb.gate, kb.workflow, kb.delegate, kb.colab)."
+)
+
+
+def setup_pi_durable(kb_root: Path, mode: str, check_only: bool, interactive: bool) -> list[str]:
+    """Report or install the Pi Durable runtime. mode: 'yes' (install), 'no' (skip), 'ask' (offer).
+
+    Once installed there is nothing else to wire: the runner loads the KB's durable tools and jobs on
+    every run, and the harness turns the adapter on the first time it detects it.
+    """
+    rt = _load_pi_durable_runtime(kb_root)
+    if rt is None or mode == "no":
+        return []
+    st = rt.status()
+    if st["installed"]:
+        print("Pi Durable: installed (durable KB tools and jobs load automatically; the harness enables it on detection)")
+        return []
+    if check_only:
+        print(f"Pi Durable: not installed (optional). {PI_DURABLE_PITCH} Install: rerun with --with-pi-durable")
+        return []
+    if st["missing_prereq"]:
+        if mode == "yes":
+            return [f"PROBLEM: {st['missing_prereq']}"]
+        print(f"Pi Durable: skipped. {st['missing_prereq']}")
+        return []
+    if mode == "ask":
+        if not interactive:
+            print(f"Pi Durable: not installed (optional). {PI_DURABLE_PITCH} Install: rerun with --with-pi-durable")
+            return []
+        print(PI_DURABLE_PITCH)
+        try:
+            answer = input("Install Pi Durable now? [Y/n] ").strip().lower()
+        except EOFError:
+            answer = "n"
+        if answer not in ("", "y", "yes"):
+            print("Pi Durable: skipped (install later with --with-pi-durable or from the harness's adapter list).")
+            return []
+    print(f"Installing Pi Durable runtime ({st['install_cmd']}) ...")
+    res = rt.install()
+    if not res["ok"]:
+        tail = (res.get("output") or "").strip().splitlines()[-5:]
+        return [f"PROBLEM: Pi Durable install failed: {res['error']}"] + [f"  {line}" for line in tail]
+    print("Pi Durable: installed. Durable KB tools and jobs are active; the harness enables it on detection.")
+    return []
+
+
 def ensure_working_files(kb_root: Path, check_only: bool) -> list[str]:
     problems: list[str] = []
     for rel, content in (("core/state.md", STATE_TEMPLATE), ("core/tasks.md", TASKS_TEMPLATE)):
@@ -604,8 +665,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-y", "--yes", action="store_true", help="With --uninstall, skip interactive confirmation.")
     ap.add_argument("--with-pdf", action="store_true", help="Also install optional cross-platform PDF/image dependencies.")
     ap.add_argument("--with-voice", action="store_true", help="Also install optional Voice/LiveKit dependencies.")
-    ap.add_argument("--target", action="append", default=[], choices=["all", "claude", "antigravity", "gemini", "pi", "opencode"],
-                    help="Target agent CLI(s) to wire (default: auto-detect installed).")
+    pd = ap.add_mutually_exclusive_group()
+    pd.add_argument("--with-pi-durable", action="store_true",
+                    help="Install the Pi Durable runtime (recommended over plain Pi; needs Node.js 22.13+ and npm).")
+    pd.add_argument("--no-pi-durable", action="store_true", help="Don't install or offer Pi Durable.")
+    ap.add_argument("--target", action="append", default=[], choices=["all", "claude", "antigravity", "gemini", "pi", "pi-durable", "opencode"],
+                    help="Target agent CLI(s) to wire (default: auto-detect installed). pi-durable installs its runtime.")
     ap.add_argument("--kb-root", default=str(ROOT), help="Path to the knowledgebase root.")
     args = ap.parse_args(argv)
 
@@ -621,10 +686,11 @@ def main(argv: list[str] | None = None) -> int:
         return launch_docker(kb_root, build=args.build)
 
     targets = harness_targets()
+    wanted = [t for t in dict.fromkeys(args.target) if t in targets]  # `pi-durable` is a runtime, not a CLI to wire
     if "all" in args.target:
         selected = list(targets.keys())
-    elif args.target:
-        selected = list(dict.fromkeys(args.target))
+    elif wanted:
+        selected = wanted
     else:
         selected = [name for name, info in targets.items() if info["detect"].exists()]
 
@@ -661,6 +727,16 @@ def main(argv: list[str] | None = None) -> int:
         ensure_venv(kb_root, with_pdf=args.with_pdf, with_voice=args.with_voice)
     elif args.check and not venv_python(kb_root).is_file():
         problems.append(f"PROBLEM: .venv not created yet (run with --venv)")
+
+    if args.no_pi_durable:
+        pd_mode = "no"
+    elif args.with_pi_durable or "pi-durable" in args.target or "all" in args.target:
+        pd_mode = "yes"
+    else:
+        pd_mode = "ask"
+    # Only offer interactively on an install run (--venv), so plain re-checks never prompt.
+    interactive = bool(args.venv and sys.stdin.isatty() and sys.stdout.isatty())
+    problems.extend(setup_pi_durable(kb_root, pd_mode, check_only=args.check, interactive=interactive))
 
     if problems:
         for line in problems:

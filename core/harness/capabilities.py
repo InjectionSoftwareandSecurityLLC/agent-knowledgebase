@@ -53,6 +53,11 @@ REQUIRED_ASSETS = (
     "core/harness/adapters/opencode_claims_plugin.js",
     "core/harness/pi_package/package.json",
     "core/harness/pi_package/extensions/kb-tools.mjs",
+    "core/harness/pi_durable/package.json",
+    "core/harness/pi_durable/runner.mjs",
+    "core/harness/pi_durable/auth.mjs",
+    "core/harness/pi_durable/kb-guards.mjs",
+    "core/harness/pi_durable/kb-jobs.mjs",
     "core/harness/static/chat_search.js",
     "core/harness/static/combos_costs.js",
     "core/harness/static/disk_watch.js",
@@ -61,6 +66,24 @@ REQUIRED_ASSETS = (
 
 def adapter_matrix() -> dict[str, dict[str, str]]:
     return {
+        "pi-durable": {
+            "push_guard": "path_shim",
+            "parallel_claims": "pre_hook+git_gate",
+            "kb_tool_cli": "path_shim",
+            "tool_guard": "pre_hook+path_shim",
+            "disk_watchdog": "pre_hook+harness_server",
+            "pre_router": "harness_server",
+            "theme_cli": "path_shim",
+            "review_queue": "harness_server+native_tool",
+            "durable_gate": "native_defineTask (kb.gate)",
+            "native_kb_tools": "native_tool+defineTask (pi_durable)",
+            "tool_filter": "afterTool_hook+path_shim",
+            "compaction": "native_durable+harness_server",
+            "past_chat_recall": "native_tool+kb_tool+api",
+            "routing_combos": "harness_server+kb_tool",
+            "cost_accounting": "harness_server+kb_tool",
+            "subagent_dispatch": "native_defineTask (kb.delegate)+kb_tool",
+        },
         "pi": {
             "push_guard": "path_shim",
             "parallel_claims": "pre_hook+git_gate",

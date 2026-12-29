@@ -16,7 +16,7 @@ from .base import BaseAdapter
 from ._installer import auth_spec, install_spec
 
 LOG = logging.getLogger("kb.harness.adapters")
-PREFERRED_ORDER = ("agy", "pi", "claude", "gemini", "opencode")
+PREFERRED_ORDER = ("pi-durable", "agy", "pi", "claude", "gemini", "opencode")
 
 
 DETECT_TTL_S = 300.0  # re-detect CLIs every 5 min, or on demand (setup, quota refresh)

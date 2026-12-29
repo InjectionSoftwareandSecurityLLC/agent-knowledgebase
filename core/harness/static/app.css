@@ -231,6 +231,7 @@
   .pill.ok { border-color: rgba(56, 242, 142, 0.45); color: var(--ok); background: var(--ok-dim); }
   .pill.warn { border-color: rgba(255, 184, 48, 0.45); color: var(--warn); background: var(--warn-dim); }
   .pill.err { border-color: rgba(255, 92, 124, 0.45); color: var(--err); background: var(--err-dim); }
+  .pill.rec { border-color: rgba(var(--accent-rgb), 0.55); color: var(--accent); background: rgba(var(--accent-rgb), 0.12); }
   .quota-pill { cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease; }
   .quota-pill:hover { border-color: var(--accent); color: var(--accent-text); background: var(--accent-dim); }
 

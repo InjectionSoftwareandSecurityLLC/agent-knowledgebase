@@ -3,13 +3,17 @@
 #
 #   setup.sh                      install or repair detected harnesses (safe to run repeatedly)
 #   setup.sh --check              report problems only; change nothing (exits 1 if any)
-#   setup.sh --target TARGET      claude | antigravity | pi | gemini | all (default: detected, else claude)
+#   setup.sh --target TARGET      claude | antigravity | pi | pi-durable | gemini | all (default: detected, else claude)
 #   setup.sh --venv               also create .venv and install site + harness Python requirements
+#   setup.sh --with-pi-durable    also install the Pi Durable runtime (recommended over plain Pi; Node 22.13+ & npm)
+#   setup.sh --no-pi-durable      do not install or offer Pi Durable
 #
 # Options:
 #   --repo PATH          knowledgebase root (default: three folders above this script)
-#   --target TARGET      harness to manage: claude, antigravity, pi, gemini, or all
+#   --target TARGET      harness to manage: claude, antigravity, pi, pi-durable, gemini, or all
 #   --venv               ensure .venv exists and install core/site + core/harness requirements
+#   --with-pi-durable    install the Pi Durable runtime (recommended over plain Pi)
+#   --no-pi-durable      skip Pi Durable install/offer
 #   --claude-home PATH   Claude Code config folder (default: ~/.claude)
 #   --gemini-home PATH   Antigravity / Gemini config folder (default: ~/.gemini)
 #   --pi-home PATH       Pi config folder (default: ~/.pi)
@@ -31,6 +35,7 @@ MODE=install
 REPO=""
 TARGET=""
 SETUP_VENV=0
+PI_DURABLE_MODE="ask"
 CLAUDE_HOME="$HOME/.claude"
 GEMINI_HOME="$HOME/.gemini"
 PI_HOME="$HOME/.pi"
@@ -38,14 +43,16 @@ EXPLICIT_CLAUDE=0
 EXPLICIT_GEMINI=0
 EXPLICIT_PI=0
 
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) MODE=check ;;
     --venv) SETUP_VENV=1 ;;
+    --with-pi-durable) PI_DURABLE_MODE=yes ;;
+    --no-pi-durable) PI_DURABLE_MODE=no ;;
     --repo) REPO="${2:?--repo needs a path}"; shift ;;
-    --target) TARGET="${2:?--target needs claude|antigravity|pi|gemini|all}"; shift ;;
+    --target) TARGET="${2:?--target needs claude|antigravity|pi|pi-durable|gemini|all}"; shift ;;
     --claude-home) CLAUDE_HOME="${2:?--claude-home needs a path}"; EXPLICIT_CLAUDE=1; shift ;;
     --gemini-home) GEMINI_HOME="${2:?--gemini-home needs a path}"; EXPLICIT_GEMINI=1; shift ;;
     --pi-home) PI_HOME="${2:?--pi-home needs a path}"; EXPLICIT_PI=1; shift ;;
@@ -73,8 +80,19 @@ case "$TARGET" in
     [ -n "$TARGETS" ] || TARGETS=" claude"
     ;;
   claude|antigravity|pi|gemini) TARGETS=" $TARGET" ;;
-  all) TARGETS=" claude antigravity gemini pi" ;;
-  *) echo "Unknown target: $TARGET (expected claude, antigravity, pi, gemini, or all)" >&2; exit 2 ;;
+  pi-durable)
+    [ "$PI_DURABLE_MODE" = no ] || PI_DURABLE_MODE=yes
+    [ "$EXPLICIT_CLAUDE" -eq 1 ] || [ -d "$CLAUDE_HOME" ] || command -v claude >/dev/null 2>&1 && TARGETS="$TARGETS claude"
+    [ "$EXPLICIT_GEMINI" -eq 1 ] || [ -d "$GEMINI_HOME/antigravity" ] || [ -d "$GEMINI_HOME/config" ] || [ -x "$GEMINI_HOME/bin/agy" ] && TARGETS="$TARGETS antigravity"
+    [ "$EXPLICIT_GEMINI" -eq 1 ] || [ -d "$GEMINI_HOME/skills" ] || command -v gemini >/dev/null 2>&1 && TARGETS="$TARGETS gemini"
+    [ "$EXPLICIT_PI" -eq 1 ] || [ -d "$PI_HOME" ] || command -v pi >/dev/null 2>&1 && TARGETS="$TARGETS pi"
+    [ -n "$TARGETS" ] || TARGETS=" claude"
+    ;;
+  all)
+    TARGETS=" claude antigravity gemini pi"
+    [ "$PI_DURABLE_MODE" = no ] || PI_DURABLE_MODE=yes
+    ;;
+  *) echo "Unknown target: $TARGET (expected claude, antigravity, pi, pi-durable, gemini, or all)" >&2; exit 2 ;;
 esac
 
 PROBLEMS=0
@@ -337,6 +355,31 @@ if [ "$SETUP_VENV" -eq 1 ]; then
       "$REPO/.venv/bin/pip" install -q -r "$REPO/core/harness/requirements.txt"
       say ok "installed core/harness/requirements.txt"
     fi
+  fi
+fi
+
+# ---------------------------------------------------------------- optional Pi Durable runtime
+if [ "$PI_DURABLE_MODE" != no ] && [ -f "$REPO/core/harness/pi_durable/install_runtime.py" ] && command -v python3 >/dev/null 2>&1; then
+  echo
+  echo "Pi Durable runtime (recommended over plain Pi)"
+  PD_INTERACTIVE=0
+  if [ "$SETUP_VENV" -eq 1 ] && [ -t 0 ] && [ -t 1 ]; then
+    PD_INTERACTIVE=1
+  fi
+  if ! python3 - "$REPO" "$PI_DURABLE_MODE" "$MODE" "$PD_INTERACTIVE" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+repo, pd_mode, mode, inter = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+spec = importlib.util.spec_from_file_location("kb_setup_install", repo / "core" / "skills" / "setup" / "install.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+probs = mod.setup_pi_durable(repo, pd_mode, check_only=(mode == "check"), interactive=inter)
+for line in probs:
+    print(line)
+sys.exit(1 if probs else 0)
+PY
+  then
+    PROBLEMS=$((PROBLEMS + 1))
   fi
 fi
 

@@ -1886,6 +1886,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             chosen = avail_ids or list(BUILTIN_ADAPTERS)
         cfg.data["adapters"]["configured"] = True
         cfg.data["adapters"]["enabled"] = chosen
+        cfg.mark_auto_enable_seen(detected)
         cfg.data["adapters"]["default_adapter"] = next((a for a in chosen if a in avail_ids), chosen[0])
         if body.custom_adapter_note.strip():
             cfg.data["adapters"].setdefault("custom_requests", []).append({
@@ -2053,6 +2054,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
     def _enabled_adapters(detected: list[dict]) -> list[str]:
         acfg = cfg.data.get("adapters") or {}
         if acfg.get("configured"):
+            cfg.auto_enable_detected(detected)
             return list(acfg.get("enabled", []))
         return [d["id"] for d in detected if d["available"]]
 
@@ -2152,6 +2154,9 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         enabled = [a for a in body.enabled if registry.get(a)]
         cfg.data["adapters"]["configured"] = True
         cfg.data["adapters"]["enabled"] = enabled
+        cfg.mark_auto_enable_seen(
+            await asyncio.to_thread(registry.detect_all, (cfg.data.get("adapters") or {}).get("binary_overrides"))
+        )
         if body.default_adapter and body.default_adapter in enabled:
             cfg.data["adapters"]["default_adapter"] = body.default_adapter
         elif cfg.data["adapters"].get("default_adapter") not in enabled:
@@ -3326,6 +3331,7 @@ def _cmd_init(args) -> int:
         chosen = avail or list(BUILTIN_ADAPTERS)
     cfg.data["adapters"]["configured"] = True
     cfg.data["adapters"]["enabled"] = chosen
+    cfg.mark_auto_enable_seen(det)
     cfg.data["adapters"]["default_adapter"] = next((a for a in chosen if a in avail), chosen[0])
     cfg.save()
     print(f"Initialized config at {cfg.config_path}")

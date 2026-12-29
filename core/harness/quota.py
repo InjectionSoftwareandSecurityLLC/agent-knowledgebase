@@ -143,10 +143,17 @@ AUTO_SKIP_SUBSTRINGS = ("colab-deepseek", "orchestrator")
 
 # Native-harness affinity: how well each harness runs a vendor's models (tie-breaker scale).
 HARNESS_AFFINITY = {
-    "anthropic": {"claude": 2.0, "agy": 1.5, "pi": 1.0},
-    "google": {"agy": 2.0, "gemini": 1.5, "pi": 1.0},
+    "anthropic": {"pi-durable": 2.5, "claude": 2.0, "agy": 1.5, "pi": 1.0},
+    "google": {"agy": 2.0, "gemini": 1.5, "pi-durable": 1.2, "pi": 1.0},
 }
-HARNESS_NAMES = {"agy": "Antigravity", "claude": "Claude Code", "gemini": "Gemini CLI", "pi": "Pi", "opencode": "OpenCode"}
+HARNESS_NAMES = {
+    "pi-durable": "Pi Durable",
+    "agy": "Antigravity",
+    "claude": "Claude Code",
+    "gemini": "Gemini CLI",
+    "pi": "Pi",
+    "opencode": "OpenCode",
+}
 
 
 def _now_utc() -> dt.datetime:
