@@ -11,8 +11,8 @@ Combines:
 3. Model-first ranking: every (adapter, model id) is parsed into a model
    *family* (e.g. "Claude Opus 5.6") and an *effort* level. `recommend_best`
    picks the strongest family with headroom (Opus 5.6 High by default), then
-   the best harness for that model; `build_catalog` gives the UI one row per
-   model with every harness that can run it and that harness's live window.
+   the best harness for that model; `build_catalog` gives the UI one card per
+   (model family, harness) with every effort that harness can run and its live window.
 
 Statuses used throughout: ok · low · exhausted · busy (provider overloaded; short cooldown)
 · unknown (usage not reported)
@@ -73,7 +73,9 @@ ISO_TS_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+
 EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max")
 EFFORT_LABELS = {"low": "Low", "medium": "Medium", "high": "High", "xhigh": "XHigh", "max": "Max", "default": "Default"}
 # High is the preferred default effort; higher efforts cost more of the window for little gain.
-EFFORT_ADJ = {"high": 0.0, "xhigh": -0.5, "max": -1.5, "default": -1.0, "medium": -2.5, "low": -7.0}
+# `default` sits just below `high` (-0.05) so explicit `-high` wins on the same harness, while
+# harnesses without effort suffixes (like `pi-durable`) still beat native harnesses on the same model.
+EFFORT_ADJ = {"high": 0.0, "default": -0.05, "xhigh": -0.5, "max": -1.5, "medium": -2.5, "low": -7.0}
 EFFORT_RE = re.compile(r"^(?P<base>.+?)[-:](?P<effort>low|medium|high|xhigh|max)$", re.I)
 
 # (family_key, regex on the provider-stripped, effort-stripped id, label, base score, tier, vendor)
@@ -91,13 +93,13 @@ FAMILIES: list[tuple[str, str, str, int, str, str]] = [
     ("claude-mythos-5.2", r"^(claude-)?mythos-5-2$", "Claude Mythos 5.2", 97, "flagship", "anthropic"),
     ("gpt-6.3-astra", r"^gpt-6\.3-astra$", "GPT-6.3 Astra", 97, "flagship", "openai"),  # TB 71.7 AA 61 FC 44.1
     ("claude-sonnet-5.6", r"^(claude-)?sonnet(-5-6)?$", "Claude Sonnet 5.6", 94, "strong", "anthropic"),  # TB 62.6 AA 59 FC 52.1
-    ("gemini-4-neon", r"^gemini-4-neon$", "Gemini 4 Neon", 93, "flagship", "google"),  # TB 63.6 AA 59 FC 46.2
+    ("gemini-4-neon", r"^gemini-(4-)?neon$", "Gemini 4 Neon", 93, "flagship", "google"),  # TB 63.6 AA 59 FC 46.2
     ("gpt-6.2-astra", r"^gpt-6\.2-astra$", "GPT-6.2 Astra", 92, "flagship", "openai"),  # TB 65.7
     ("claude-opus-5.5", r"^(claude-)?opus-5-5$", "Claude Opus 5.5", 91, "flagship", "anthropic"),  # TB 62.1 AA 55 FC 47.3
     ("gemini-pro-orchestrator-neon", r"^gemini-pro-orchestrator-neon$", "Orchestrator (Neon)", 90, "flagship", "google"),
     ("claude-fable-5.1", r"^(claude-)?fable-5-1$", "Claude Fable 5.1", 90, "flagship", "anthropic"),
     ("claude-mythos-5.1", r"^(claude-)?mythos-5-1$", "Claude Mythos 5.1", 89, "flagship", "anthropic"),
-    ("gemini-4-carbon", r"^gemini-4-carbon$", "Gemini 4 Carbon", 89, "flagship", "google"),  # TB 64.1 AA 55
+    ("gemini-4-carbon", r"^gemini-(4-)?carbon$", "Gemini 4 Carbon", 89, "flagship", "google"),  # TB 64.1 AA 55
     ("claude-sonnet-5.5", r"^(claude-)?sonnet-5-5$", "Claude Sonnet 5.5", 88, "strong", "anthropic"),  # TB 63.6 AA 52 FC 42.2
     ("claude-fable-5", r"^(claude-)?fable-5$", "Claude Fable 5", 88, "flagship", "anthropic"),
     ("gemini-pro-orchestrator", r"^gemini-pro-orchestrator$", "Orchestrator (Carbon)", 87, "strong", "google"),
@@ -128,7 +130,7 @@ FAMILIES: list[tuple[str, str, str, int, str, str]] = [
     ("gemini-2.5-flash", r"^gemini-2\.5-flash$", "Gemini 2.5 Flash", 54, "fast", "google"),
     ("mai-code-2", r"^mai-code-2$", "MAI Code 2", 52, "fast", "other"),
     ("claude-haiku-4.5", r"^(claude-)?haiku-4-5(?:-\d{6,})?$", "Claude Haiku 4.5", 50, "fast", "anthropic"),
-    ("gemini-auto", r"^auto$", "Gemini CLI Auto", 50, "fast", "google"),
+    ("gemini-auto", r"^(gemini-)?auto$", "Gemini CLI Auto", 50, "fast", "google"),
     ("gpt-6-luna", r"^gpt-6-luna$", "GPT-6 Luna", 48, "fast", "openai"),  # AA 24
     ("hy4-flash", r"^hy4-flash(-free)?$", "Hy4 Flash", 46, "fast", "other"),  # TB 14.1 AA 22
     ("gpt-5.6-luna", r"^gpt-5\.6-luna$", "GPT-5.6 Luna", 45, "fast", "openai"),
@@ -141,10 +143,15 @@ FAMILIES: list[tuple[str, str, str, int, str, str]] = [
 # remain eligible for routing combos and fallback while on-demand Colab VM models stay manual-only.
 AUTO_SKIP_SUBSTRINGS = ("colab-deepseek", "orchestrator")
 
-# Native-harness affinity: how well each harness runs a vendor's models (tie-breaker scale).
+# Harness preference tie-breaker within the same model family: prefer `pi-durable` first
+# across every vendor, then fall back to the vendor's respective native harness wherever
+# `pi-durable` does not support a model. Kept strictly < 1.0 so harness preference never
+# inverts FAMILIES model priority.
 HARNESS_AFFINITY = {
-    "anthropic": {"pi-durable": 2.5, "claude": 2.0, "agy": 1.5, "pi": 1.0},
-    "google": {"agy": 2.0, "gemini": 1.5, "pi-durable": 1.2, "pi": 1.0},
+    "anthropic": {"pi-durable": 0.45, "claude": 0.30, "agy": 0.20, "pi": 0.10},
+    "google": {"pi-durable": 0.45, "agy": 0.30, "gemini": 0.20, "pi": 0.10},
+    "openai": {"pi-durable": 0.45, "pi": 0.30, "agy": 0.20, "opencode": 0.10},
+    "other": {"pi-durable": 0.45, "pi": 0.30, "opencode": 0.20, "agy": 0.10},
 }
 HARNESS_NAMES = {
     "pi-durable": "Pi Durable",
@@ -436,9 +443,21 @@ class QuotaManager:
 
     def _quota_group_for(self, adapter_id: str, model_id: str, reason: str = "") -> str:
         """Return shared quota group for adapters with split provider pools (e.g. agy: 'gemini' vs '3p')."""
+        low_m = (model_id or "").strip().lower()
+        if adapter_id in ("pi", "pi-durable"):  # one harness, a separate account per provider
+            provider, sep, name = low_m.partition("/")
+            if provider == "gemini-app" and "helium" in name:
+                return "gemini-app-helium"  # Google offers it when the other Gemini App models are used up
+            if provider == "antigravity":
+                low_r = (reason or "").lower()
+                if "third-party quota" in low_r or "third party quota" in low_r:
+                    return "antigravity-3p"
+                if any(tok in name for tok in ("claude", "gpt", "opus", "sonnet", "haiku", "fable", "mythos", "o1-", "o3-", "o4-")):
+                    return "antigravity-3p"
+                return "antigravity-gemini"
+            return provider if sep else ""
         if adapter_id != "agy":
             return ""
-        low_m = (model_id or "").strip().lower()
         low_r = (reason or "").lower()
         if "third-party quota" in low_r or "third party quota" in low_r:
             return "3p"
@@ -730,6 +749,7 @@ class QuotaManager:
     KEY_ENV = {
         "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
         "pi": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
+        "pi-durable": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
     }
 
     @staticmethod
@@ -753,7 +773,7 @@ class QuotaManager:
             val = os.environ.get(var)
             if val:
                 return hashlib.sha256(val.encode()).hexdigest()[:16]
-        if adapter_id == "pi":
+        if adapter_id in ("pi", "pi-durable"):
             val = self._pi_google_key()
             if val:
                 return hashlib.sha256(val.encode()).hexdigest()[:16]
@@ -762,10 +782,14 @@ class QuotaManager:
     def key_tier(self, adapter_id: str) -> tuple[str, str]:
         """(tier, how): tier is free | paid | unknown."""
         pref = (self.billing_prefs.get(adapter_id) or "auto").lower()
+        if pref not in ("free", "paid") and adapter_id == "pi-durable":
+            pref = (self.billing_prefs.get("pi") or "auto").lower()
         if pref in ("free", "paid"):
             return pref, "set in Settings"
         fp = self.key_fingerprint(adapter_id)
         learned = (self._state.get("key_tiers") or {}).get(f"{adapter_id}:{fp}") if fp else None
+        if not learned and adapter_id == "pi-durable" and fp:
+            learned = (self._state.get("key_tiers") or {}).get(f"pi:{fp}")
         if learned:
             return learned["tier"], f"detected {learned.get('seen', '')[:10]} from a {learned.get('evidence', 'quota')} error"
         return "unknown", "not detected yet"
@@ -826,11 +850,12 @@ class QuotaManager:
             note = "API key, tier unknown: tell the harness Free or Paid in Settings > Agents"
             plan = "Gemini API key (tier unknown)" if adapter_id == "gemini" else "Google API key (tier unknown)"
         q = dict(q)
-        q["plan"] = plan
+        if adapter_id != "pi-durable" or not q.get("plan"):
+            q["plan"] = plan
         q["key_tier"] = {"tier": tier, "how": how}
 
         def uses_google_key(text: str) -> bool:
-            return adapter_id != "pi" or "google" in text.lower()
+            return adapter_id not in ("pi", "pi-durable") or "google" in text.lower()
 
         buckets = []
         for b in q.get("buckets") or []:
@@ -858,16 +883,20 @@ class QuotaManager:
         return q
 
     def live_reset(self, registry, adapter_id: str, model_id: str = "", override: str | None = None) -> str | None:
-        """Ask the adapter's own usage report when its exhausted window resets (blocking; run in a
-        thread). The model's own window if reported, else the latest reset among exhausted
-        buckets (a spent weekly window outlasts a spent 5-hour one). None if nothing is spent."""
+        """Ask the adapter's own usage report when its exhausted (or nearly spent, <=5% left)
+        window resets (blocking; run in a thread). Prefers truly exhausted buckets (<=0.1% left),
+        then near-exhausted buckets (<=5% left, e.g. Gemini App rejecting large prompts at 95%
+        used). Returns None if nothing in the model's quota group is near its cap."""
         q = self._probe(registry, adapter_id, override)
         with self._lock:
             self._cache[adapter_id] = (time.monotonic(), q)
         mq = (q.get("model_quota") or {}).get(model_id or "") or {}
         rem = mq.get("remaining")
-        if rem is not None and rem <= 0.001 and parse_iso_dt(mq.get("reset_time")):
-            return parse_iso_dt(mq["reset_time"]).isoformat()
+        now = _now_utc()
+        if rem is not None and rem <= 0.001:
+            t = parse_iso_dt(mq.get("reset_time"))
+            if t and t > now:
+                return t.isoformat()
         target_group = mq.get("quota_group") or self._quota_group_for(adapter_id, model_id)
         buckets = q.get("buckets") or []
         if target_group:
@@ -880,10 +909,19 @@ class QuotaManager:
             else:
                 # Never cross-pollinate reset times from a different quota group (e.g. agy 3p vs gemini).
                 return None
-        spent = [parse_iso_dt(b.get("reset_time")) for b in buckets
-                 if b.get("remaining") is not None and b["remaining"] <= 0.001]
-        spent = [t for t in spent if t and t > _now_utc()]
-        return max(spent).isoformat() if spent else None
+        for threshold in (0.001, 0.05):
+            spent = [
+                parse_iso_dt(b.get("reset_time")) for b in buckets
+                if b.get("remaining") is not None and b["remaining"] <= threshold
+            ]
+            spent = [t for t in spent if t and t > now]
+            if spent:
+                return max(spent).isoformat()
+        if rem is not None and rem <= 0.05:
+            t = parse_iso_dt(mq.get("reset_time"))
+            if t and t > now:
+                return t.isoformat()
+        return None
 
     def snapshot_all(
         self,
@@ -1016,24 +1054,29 @@ class QuotaManager:
 # ---------------------------------------------------------------- ranking
 
 def _harness_bonus(adapter_id: str, vendor: str, remaining: float | None, status: str) -> float:
-    """Best harness for a model: native affinity + live headroom."""
-    bonus = HARNESS_AFFINITY.get(vendor, {}).get(adapter_id, 0.5)
+    """Best harness for a model: pi-durable first, then native harness + live headroom.
+
+    Healthy bonuses stay strictly below 1.0 so model family priority (FAMILIES) is never inverted.
+    """
+    bonus = HARNESS_AFFINITY.get(vendor, {}).get(adapter_id, 0.05)
     if remaining is not None:
-        bonus += 3.0 * max(0.0, min(1.0, remaining))
+        # Live headroom must always beat an unreported ("unknown") pool, which gets +0.06;
+        # healthy headroom stays >= 0.066 and scales up to 0.10 at 100% remaining.
+        bonus += 0.06 + 0.04 * max(0.0, min(1.0, remaining))
         if remaining <= 0.05:
             bonus -= 10.0
         elif remaining <= 0.15:
             bonus -= 3.0
     elif status == "free":
-        bonus += 1.5  # costs nothing; prefer it when the model is otherwise equal
+        bonus += 0.09  # costs nothing; prefer it when the model is otherwise equal
     elif status == "metered":
-        bonus += 0.5  # works, but costs money per token
+        bonus += 0.02  # works, but costs money per token
     elif status == "free-tier":
         bonus -= 4.0  # tiny daily limits: a last resort even when picked by hand
     elif status == "key-unknown":
         bonus -= 1.0  # an API key that may be free tier: don't rank it like a paid one
     else:
-        bonus += 1.0  # usage not reported: neutral
+        bonus += 0.06  # usage not reported: neutral
     return bonus
 
 
@@ -1041,6 +1084,34 @@ def _fast_score(base: float, tier: str, effort: str) -> float:
     speed = {"fast": 40.0, "strong": 25.0, "flagship": 0.0}.get(tier, 10.0)
     speed += {"low": 8.0, "medium": 5.0, "default": 3.0}.get(effort, 0.0)
     return base * 0.35 + speed
+
+
+def _option_pool_meta(adapter_id: str, model_id: str, vendor: str) -> tuple[str, str, str]:
+    """Return (provider, pool_label, pill_label) so separate quota pools stay visibly distinct."""
+    aid = (adapter_id or "").strip().lower()
+    mid = (model_id or "").strip()
+    if aid in ("pi", "pi-durable") and "/" in mid:
+        prov = mid.split("/", 1)[0].strip().lower()
+        if prov == "antigravity":
+            if (vendor or "").lower() == "google":
+                return prov, "Antigravity pool", f"{aid} · Antigravity"
+            return prov, "Antigravity 3p pool", f"{aid} · Antigravity 3p"
+        labels = {
+            "gemini-app": ("Gemini App pool", f"{aid} · Gemini App"),
+            "google": ("Google API key", f"{aid} · API key"),
+            "anthropic": ("Anthropic", f"{aid} · Anthropic"),
+            "github-copilot": ("Copilot", f"{aid} · Copilot"),
+            "openai": ("OpenAI", f"{aid} · OpenAI"),
+            "openrouter": ("OpenRouter", f"{aid} · OpenRouter"),
+            "opencode": ("OpenCode", f"{aid} · OpenCode"),
+        }
+        pool, pill = labels.get(prov, (prov, f"{aid} · {prov}"))
+        return prov, pool, pill
+    if aid == "agy":
+        if (vendor or "").lower() == "google":
+            return "", "Antigravity pool", "agy · Antigravity"
+        return "", "Antigravity 3p pool", "agy · 3p"
+    return "", "", adapter_id
 
 
 def rank_options(
@@ -1092,11 +1163,15 @@ def rank_options(
             if preference == "fast":
                 base = _fast_score(float(p["base_score"]), p["tier"], p["effort"])
             score = base + _harness_bonus(aid, p["vendor"], rem, status)
+            prov, pool_label, pill_label = _option_pool_meta(aid, mid, p["vendor"])
 
             item = {
                 "adapter": aid,
                 "adapter_name": d.get("display_name", aid),
                 "harness": HARNESS_NAMES.get(aid, d.get("display_name", aid)),
+                "provider": prov,
+                "pool_label": pool_label,
+                "pill_label": pill_label,
                 "model": mid,
                 "label": label,
                 "family": p["family"],
@@ -1386,13 +1461,24 @@ def build_catalog(
     quotas: dict[str, dict],
     enabled_ids: list[str] | None = None,
 ) -> list[dict]:
-    """Model-first catalog: one entry per model family with every harness/effort that runs it."""
+    """Model-first catalog: one entry per (model family, harness, provider) with every effort it runs.
+
+    Splitting by (harness, provider) keeps separate quota pools clearly pickable and prevents
+    multi-provider harnesses like `pi-durable` from collapsing `gemini-app/*` (Gemini App pool)
+    with `google/*` (Google API key) or `anthropic/*` with `github-copilot/*` onto one card.
+    """
     eligible, exhausted, unauth = rank_options(detected, quotas, enabled_ids, include_skipped=True)
-    fams: dict[str, dict] = {}
+    cards: dict[tuple[str, str, str], dict] = {}
     for o in eligible + exhausted + unauth:
-        f = fams.setdefault(o["family"], {
+        key = (o["family"], o["adapter"], o.get("provider") or "")
+        f = cards.setdefault(key, {
             "family": o["family"],
             "label": o["family_label"],
+            "adapter": o["adapter"],
+            "harness": o["harness"],
+            "provider": o.get("provider") or "",
+            "pool_label": o.get("pool_label") or "",
+            "pill_label": o.get("pill_label") or o["adapter"],
             "vendor": o["vendor"],
             "tier": o["tier"],
             "auto_eligible": o["auto_eligible"],
@@ -1400,23 +1486,20 @@ def build_catalog(
         })
         f["options"].append({
             k: o[k] for k in (
-                "adapter", "harness", "model", "label", "effort", "effort_label", "score", "status",
+                "adapter", "harness", "provider", "pool_label", "pill_label",
+                "model", "label", "effort", "effort_label", "score", "status",
                 "remaining", "five_hour", "weekly", "reset_time", "reset_eta", "reset_when", "limiting",
                 "note", "quota_source", "section", "billing", "stats",
             )
         } | {"usage_text": describe_option(o), "asks_first": o["adapter_veto"]})
 
     out = []
-    for f in fams.values():
+    for f in cards.values():
         opts = f["options"]
         live = [o for o in opts if o["status"] not in ("exhausted", "busy", "unauthenticated")]
         best = max(live or opts, key=lambda o: o["score"])
         efforts = sorted({o["effort"] for o in opts}, key=lambda e: (EFFORT_ORDER + ("default",)).index(e)
                          if e in EFFORT_ORDER + ("default",) else 99)
-        harnesses = []
-        for o in sorted(opts, key=lambda o: -o["score"]):
-            if o["adapter"] not in harnesses:
-                harnesses.append(o["adapter"])
         f.update({
             "best": {"adapter": best["adapter"], "model": best["model"], "effort": best["effort"]},
             "status": best["status"],
@@ -1424,9 +1507,19 @@ def build_catalog(
             "section": best.get("section") or "",
             "billing": best.get("billing") or "",
             "efforts": efforts,
-            "harnesses": harnesses,
+            "harnesses": [f["adapter"]],
             "rank": max(o["score"] for o in opts),
         })
         out.append(f)
-    out.sort(key=lambda f: (not f["auto_eligible"], f["status"] in ("exhausted", "busy", "unauthenticated"), -f["rank"]))
+    fam_rank: dict[str, float] = {}
+    for f in out:
+        fam_rank[f["family"]] = max(fam_rank.get(f["family"], float("-inf")), f["rank"])
+    out.sort(key=lambda f: (
+        not f["auto_eligible"],
+        f["status"] in ("exhausted", "busy", "unauthenticated"),
+        -fam_rank[f["family"]],
+        -f["rank"],
+        f["family"],
+        f["adapter"],
+    ))
     return out

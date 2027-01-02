@@ -11,6 +11,7 @@ carries its prompt, workspace path, mode, write scope and backend session id.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import signal
 import subprocess
@@ -216,7 +217,8 @@ def register(app, hub, store, cfg, require_auth) -> None:
     @app.get("/api/ops")
     async def api_ops(request: Request):
         require_auth(request, cfg.data["auth"])
-        return snapshot(hub, store)
+        # In a thread: `ps` and `lsof` can hang for seconds, and every chat would stand still with them.
+        return await asyncio.to_thread(snapshot, hub, store)
 
     @app.post("/api/ops/stop/{session_id}")
     async def api_ops_stop(session_id: str, request: Request):
@@ -226,7 +228,7 @@ def register(app, hub, store, cfg, require_auth) -> None:
     @app.post("/api/ops/kill")
     async def api_ops_kill(body: KillRequest, request: Request):
         require_auth(request, cfg.data["auth"], check_csrf=True)
-        table = process_table()
+        table = await asyncio.to_thread(process_table)
         if body.pid not in descendants(os.getpid(), table):
             raise HTTPException(status_code=403, detail="Only processes started by the harness can be stopped here.")
         try:

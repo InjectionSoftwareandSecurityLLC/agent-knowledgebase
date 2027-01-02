@@ -33,7 +33,14 @@ SEARCH_TOOLS = {
 }
 SHELL_TOOLS = {"bash", "shell", "run_command", "terminal", "execute_command"}
 SHELL_SWEEP_BINS = {"grep", "egrep", "fgrep", "rg", "find"}
+READONLY_INSPECT_BINS = {"grep", "egrep", "fgrep", "rg", "sed", "awk", "cat", "head", "tail", "less", "more", "git", "wc", "ls", "stat"}
 GUARDED_KB_TOP = ("wiki", "skills")
+
+SELF_RESTART_MSG = (
+    "KB-HARNESS TOOL GUARD: Don't restart or kill the live KB Harness server from inside "
+    "a running agent turn (it cancels this turn and interrupts other chats). Finish your "
+    "edits/tests and ask the maintainer to click Restart in the UI or run `/restart`."
+)
 
 
 def _norm_kb_root() -> Path | None:
@@ -117,8 +124,46 @@ def check_tool_call(tool_name: str, tool_input: dict, cwd: str, kb_root: Path) -
     return None
 
 
+def _check_self_restart(cmd_str: str) -> str | None:
+    """Block commands that restart or kill the live KB Harness server from inside a turn."""
+    low = cmd_str.lower()
+    # Direct service-manager restarts targeting the KB Harness daemon
+    if re.search(r"\blaunchctl\b.*\b(kickstart|stop|unload|bootout|kill)\b.*\bcom\.kb\.harness\b", low, re.S):
+        return SELF_RESTART_MSG
+    if re.search(r"\bsystemctl\b.*\b(restart|stop|reload|kill)\b.*\bkb[-_]?harness\b", low, re.S):
+        return SELF_RESTART_MSG
+    # Direct kill / pkill targeting the live harness server or its server.pid
+    if re.search(r"\b(pkill|killall)\b.*core\.harness\.server", low):
+        return SELF_RESTART_MSG
+    if re.search(r"\bkill\b.*(kb-harness/server\.pid|server\.pid\b)", low):
+        return SELF_RESTART_MSG
+    # Calling POST /api/system/restart on the live harness (allow read-only grep/sed/git inspection)
+    if "/api/system/restart" in low:
+        segments = re.split(r"\s*(?:&&|\|\||;|\|)\s*", cmd_str)
+        for seg in segments:
+            seg_s = seg.strip()
+            if "/api/system/restart" not in seg_s.lower():
+                continue
+            try:
+                toks = shlex.split(seg_s)
+            except ValueError:
+                toks = seg_s.split()
+            idx = 0
+            while idx < len(toks) and "=" in toks[idx] and not toks[idx].startswith("-"):
+                idx += 1
+            prog = os.path.basename(toks[idx]).lower() if idx < len(toks) else ""
+            if prog in READONLY_INSPECT_BINS:
+                continue
+            return SELF_RESTART_MSG
+    return None
+
+
 def check_shell_command(cmd_str: str, cwd: str, kb_root: Path) -> str | None:
-    """Inspect a shell command line for raw `grep`/`rg`/`find` sweeps over `wiki/` or `skills/`."""
+    """Inspect a shell command line for raw `grep`/`rg`/`find` sweeps over `wiki/` or `skills/`
+    and for commands that would restart or kill the live KB Harness server mid-turn."""
+    restart_blk = _check_self_restart(cmd_str)
+    if restart_blk:
+        return restart_blk
     # Split chained commands on &&, ||, ;, |
     segments = re.split(r"\s*(?:&&|\|\||;|\|)\s*", cmd_str)
     for seg in segments:

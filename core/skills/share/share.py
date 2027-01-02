@@ -91,14 +91,12 @@ OSS_EXCLUDED_PATHS = (
     "core/harness/ui_checks/zfactory.json",
     "core/harness/terminal_disk_hooks.py",
     "core/harness/terminal_disk_hooks_tests.py",
-    "core/harness/ui_checks/models.json",
     "core/third_party/band_hq.md",
     "wiki/engineering/projects/catalogue.md",
     "wiki/engineering/projects/README.md",
 )
 OSS_EXCLUDED_PREFIXES = (
     "core/skills/make_figures/",
-    "core/harness/ui_checks/fixtures/",
     "core/harness/static/vendor/",
     "core/skills/share/oss_docs/",
 )

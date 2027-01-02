@@ -57,7 +57,7 @@ The tables below and [brief_template.md](brief_template.md) assume extraction fr
 - **Turns cost more than models.** Every turn re-reads the agent's whole context. Most of an agent's cost is that re-reading, not its output: one agent re-read 52 M tokens over 335 calls. Prefer scripts that write many pages per call over one page per call, and short-lived agents over long ones.
 
 ## Tools
-- Briefs name the tools a job needs, and agents use them rather than rewriting them: [wiki_tools](../wiki_tools/SKILL.md) (`move_pages.py`, `privatize.py`, `variant_survey.py`, `commit_list.py`), [read_pdf](../read_pdf/SKILL.md), make_figures (not included in this export), the [merge gate](merge_gate.py). The lead commits with `commit_list.py --list <changed.txt>`.
+- Briefs name the tools a job needs, and agents use them rather than rewriting them: [wiki_tools](../wiki_tools/SKILL.md) (`move_pages.py`, `privatize.py`, `variant_survey.py`, `commit_list.py`), [read_pdf](../read_pdf/SKILL.md), make_figures (not included in this export), the [merge gate](merge_gate.py), [web_check.py](../../harness/web_check.py) (browser checks for any web project), [project_health.py](../../harness/project_health.py) (unified test+lint+security), [capture_secret.py](../../harness/capture_secret.py) (secrets from a signed-in browser). The lead commits with `commit_list.py --list <changed.txt>`.
 - When an agent's report shows a script it wrote for a job that will come up again, codify it ([workflow](../../conventions/workflow.md), "Codify what repeats").
 
 ## Which model

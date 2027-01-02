@@ -29,7 +29,8 @@ from core.harness.combos import (
     resolve_combo,
 )
 from core.harness.costs import estimate_cost, load_pricing, lookup_price, summarize_costs
-from core.harness.quota import is_option_eligible, parse_model, pick_fallback, rank_every_option, rank_options
+from core.harness.config import HarnessConfig
+from core.harness.quota import QuotaManager, is_option_eligible, parse_model, pick_fallback, rank_every_option, rank_options
 from core.harness.store import SessionStore
 from core.harness.subagent import dispatch_subagent
 
@@ -272,6 +273,43 @@ class Phase5Tests(unittest.TestCase):
             self.assertTrue(res_ok["ok"], res_ok)
             self.assertEqual(res_ok["output"], "OK")
             self.assertEqual(res_ok["usage"]["input_tokens"], 100)
+
+    def test_delegate_routing_respects_saved_cooldowns(self):
+        class _FakeAdapter:
+            id = "fake"
+            def detect(self, override_path=None):
+                return {"id": "fake", "available": True, "models": [
+                    {"id": "fake-a", "label": "Fake A"},
+                    {"id": "fake-b", "label": "Fake B"},
+                ]}
+            def get_quota(self, override_path=None):
+                return {"adapter": "fake", "auth_ready": True, "source": "live", "model_quota": {
+                    "fake-a": {"remaining": 0.9, "status": "ok"},
+                    "fake-b": {"remaining": 0.9, "status": "ok"},
+                }}
+
+        class _FakeRegistry:
+            def __init__(self):
+                self._a = _FakeAdapter()
+            def detect_all(self, overrides=None):
+                return [self._a.detect()]
+            def get(self, aid):
+                return self._a if aid == "fake" else None
+
+        with tempfile.TemporaryDirectory() as td:
+            tpath = Path(td)
+            cfg = HarnessConfig(config_dir=tpath, kb_root=KB_ROOT)
+            cfg.data.setdefault("combos", {})["test"] = normalize_entries(["fake/fake-a", "fake/fake-b"])
+            cfg.save()
+            reset = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)).isoformat()
+            QuotaManager(tpath).record_rate_limit("fake", "fake-a", "rate limit reached", reset_time=reset)
+            res = asyncio.run(dispatch_subagent(
+                "route", combo="test", config_dir=tpath, kb_root=KB_ROOT,
+                registry=_FakeRegistry(), dry_run=True,
+            ))
+            self.assertTrue(res["ok"], res)
+            self.assertEqual((res["adapter"], res["model"]), ("fake", "fake-b"))
+            self.assertIn("exhausted", res["trace"][0]["reason"])
 
     def test_cli_smoke(self):
         for subcmd in (

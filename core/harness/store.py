@@ -231,6 +231,11 @@ class SessionStore:
             conn.execute("UPDATE sessions SET theme = ? WHERE id = ?", (theme or "core", sid))
         return self.get_session(sid)
 
+    def set_status(self, sid: str, status: str) -> None:
+        """Change the chat's status without reordering the session list."""
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE sessions SET status = ? WHERE id = ?", (status, sid))
+
     def reset_stale_statuses(self) -> None:
         with self._lock, self._connect() as conn:
             conn.execute("UPDATE sessions SET status = 'idle' WHERE status IN ('running', 'queued')")

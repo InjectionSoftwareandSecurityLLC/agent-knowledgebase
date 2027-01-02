@@ -3,7 +3,7 @@
     .venv/bin/python -m core.harness.wake_check            # 6 voices, both wake phrases
     .venv/bin/python -m core.harness.wake_check --voices Daniel Tara
 
-Synthesizes speech with macOS `say` (each voice "trains" KB Assistant and Hey KB Assistant from 3
+Synthesizes speech with macOS `say` (each voice "trains" Hermes and Hey Hermes from 3
 takes at different speeds, then is tested on a 4th speed, on its default-speed phrases and
 on look-alike decoys), feeds it through the real wake_local.js in headless Chrome, and
 also plays one recording through the AudioWorklet at 48 kHz (offline render) to cover the
@@ -32,9 +32,9 @@ from . import voice_assets
 from .ui_check import CDP, CHROME_NO_CLONE_FLAG, find_chrome, free_port, wait_http
 
 STATIC = Path(__file__).resolve().parent / "static"
-PHRASES = [("KB Assistant", "hermes"), ("Hey KB Assistant", "heyhermes")]
+PHRASES = [("Hermes", "hermes"), ("Hey Hermes", "heyhermes")]
 # (text, contains a wake phrase?)
-TESTS = [("KB Assistant", True), ("Hey KB Assistant", True), ("KB Assistant, what time is it", True),
+TESTS = [("Hermes", True), ("Hey Hermes", True), ("Hermes, what time is it", True),
          ("her message arrived", False), ("herpes", False), ("thermos", False), ("Hey there, how are you", False),
          ("Germany", False), ("the meeting is at noon", False), ("Hermosa beach", False), ("her mess", False), ("hey Jarvis", False)]
 TRAIN_RATES = (140, 170, 205)
@@ -75,7 +75,7 @@ def synth(out: Path, voices: list[str]) -> None:
 
 
 def loop_wav(out: Path, voice: str) -> None:
-    """2 s noise + KB Assistant + 2 s + 'herpes' + 2 s, as one 16 kHz file for the worklet test."""
+    """2 s noise + Hermes + 2 s + 'herpes' + 2 s, as one 16 kHz file for the worklet test."""
     import wave
     import random
     rnd = random.Random(1)
@@ -130,18 +130,18 @@ async def run(root: Path, port_http: int, voices: list[str]) -> int:
                             fp += 1
                             line.append(f"FALSE ALARM '{text}'({h['min']:.3f})")
                 print(f"  {v:9s} " + " ".join(line))
-                await c.js("(KBWake.forget('KB Assistant's), KBWake.forget('Hey KB Assistant's), true)")
+                await c.js("(KBWake.forget('Hermes'), KBWake.forget('Hey Hermes'), true)")
             print(f"trained phrase at a new speed: {tp}/{tp + fn} detected (worst distance {worst_pos:.3f})")
             print(f"decoys: {fp} false alarm(s) in {len(voices) * sum(1 for _, p in TESTS if not p)} (closest {best_neg:.3f}); threshold {await c.js('KBWake.threshold')}")
-            # Worklet path: 48 kHz offline render of noise + KB Assistant + noise + herpes.
+            # Worklet path: 48 kHz offline render of noise + Hermes + noise + herpes.
             v = voices[0]
-            await c.js(f"(async () => {{ const recs = []; for (const r of {list(TRAIN_RATES)}) recs.push(await rec('/a/{v}_hermes_' + r + '.wav')); return KBWake.enroll('KB Assistant's, recs); }})()")
+            await c.js(f"(async () => {{ const recs = []; for (const r of {list(TRAIN_RATES)}) recs.push(await rec('/a/{v}_hermes_' + r + '.wav')); return KBWake.enroll('Hermes', recs); }})()")
             hits = await c.js("""(async () => { window.wh = []; KBWake._reset(); const ab = await (await fetch('/a/loop.wav')).arrayBuffer();
               const ctx = await KBWake._startWithSource((h) => wh.push(h.phrase), async (ctx) => { const b = await ctx.decodeAudioData(ab);
                 const s = ctx.createBufferSource(); s.buffer = b; s.start(); return s; }, () => new OfflineAudioContext(1, 48000 * 8, 48000));
               await ctx.startRendering(); while (!KBWake._idle()) await new Promise(r => setTimeout(r, 100)); KBWake.stop(); return wh; })()""")
-            wk_ok = hits == ["KB Assistant"]
-            print(f"worklet 48 kHz path: {hits} ({'ok' if wk_ok else 'expected exactly one KB Assistant'})")
+            wk_ok = hits == ["Hermes"]
+            print(f"worklet 48 kHz path: {hits} ({'ok' if wk_ok else 'expected exactly one Hermes'})")
             # Same recording on a stream with a large DC offset (a post-call mic): the tap's DC
             # blocker must strip it so detection still works.
             dc_hits = await c.js("""(async () => { window.wh = []; KBWake._reset(); const ab = await (await fetch('/a/loop.wav')).arrayBuffer();
@@ -150,8 +150,8 @@ async def run(root: Path, port_http: int, voices: list[str]) -> int:
                 const s = ctx.createBufferSource(); s.buffer = b; s.connect(g); s.start();
                 const c = ctx.createConstantSource(); c.offset.value = 0.4; c.connect(g); c.start(); return g; }, () => new OfflineAudioContext(1, 48000 * 8, 48000));
               await ctx.startRendering(); while (!KBWake._idle()) await new Promise(r => setTimeout(r, 100)); KBWake.stop(); return wh; })()""")
-            dc_ok = dc_hits == ["KB Assistant"]
-            print(f"worklet 48 kHz path with DC offset: {dc_hits} ({'ok' if dc_ok else 'expected exactly one KB Assistant'})")
+            dc_ok = dc_hits == ["Hermes"]
+            print(f"worklet 48 kHz path with DC offset: {dc_hits} ({'ok' if dc_ok else 'expected exactly one Hermes'})")
             errs = [e for e in c.errors if "favicon" not in e]
             if errs:
                 print("page errors:", errs[:5])

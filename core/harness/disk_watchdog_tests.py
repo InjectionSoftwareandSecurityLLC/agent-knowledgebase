@@ -350,7 +350,7 @@ class HarnessTests(Base):
 
     def test_agents_without_a_hook_cannot_start(self):
         hooked = {a for a in capabilities.adapter_matrix() if disk_api.tools_are_hooked(a)}
-        self.assertEqual(hooked, {"claude", "gemini", "opencode", "pi"})
+        self.assertEqual(hooked, {"claude", "gemini", "opencode", "pi", "pi-durable"})
         with disk(5):
             disk_api.refuse_if_unhooked("claude")
             with self.assertRaises(disk_api.HTTPException) as cm:

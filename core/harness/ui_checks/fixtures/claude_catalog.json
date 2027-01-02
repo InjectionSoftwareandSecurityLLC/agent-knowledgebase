@@ -1,0 +1,132 @@
+{
+  "version": "fixture-1",
+  "catalog": {
+    "config": {
+      "models": [
+        {
+          "id": "claude-opus-5-5",
+          "name": "Opus 5.5",
+          "section": "main",
+          "runtime": {
+            "effort_levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "default_effort": "medium"
+          }
+        },
+        {
+          "id": "claude-sonnet-5-5",
+          "name": "Sonnet 5.5",
+          "section": "main",
+          "runtime": {
+            "effort_levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "default_effort": "medium"
+          }
+        },
+        {
+          "id": "claude-fable-5-2",
+          "name": "Fable 5.2",
+          "section": "main",
+          "runtime": {
+            "effort_levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "default_effort": "medium"
+          },
+          "billing": "usage_credits",
+          "badge": {
+            "message": "Requires usage credits",
+            "variant": "neutral"
+          }
+        },
+        {
+          "id": "claude-haiku-5-5",
+          "name": "Haiku 5.5",
+          "section": "main",
+          "runtime": {
+            "effort_levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "default_effort": "medium"
+          }
+        },
+        {
+          "id": "claude-fable-5-1",
+          "name": "Fable 5.1",
+          "section": "overflow",
+          "runtime": {
+            "effort_levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "default_effort": "high"
+          },
+          "billing": "usage_credits",
+          "badge": {
+            "message": "Requires usage credits",
+            "variant": "neutral"
+          }
+        },
+        {
+          "id": "claude-opus-5",
+          "name": "Opus 5",
+          "section": "overflow",
+          "runtime": {
+            "effort_levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "default_effort": "high"
+          }
+        },
+        {
+          "id": "claude-sonnet-4-6",
+          "name": "Sonnet 4.6",
+          "section": "overflow",
+          "runtime": {
+            "effort_levels": [
+              "low",
+              "medium",
+              "high",
+              "max"
+            ],
+            "default_effort": "high"
+          }
+        },
+        {
+          "id": "claude-haiku-4-5-20251001",
+          "name": "Haiku 4.5",
+          "section": "overflow",
+          "runtime": {
+            "effort_levels": [],
+            "default_effort": "medium"
+          }
+        }
+      ]
+    }
+  }
+}

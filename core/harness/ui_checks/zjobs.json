@@ -1,0 +1,22 @@
+[
+  {"eval": "(KBDock.show('chat'), document.getElementById('new-chat-btn')?.click(), true)", "expect": true},
+  {"wait": "!!KBApp.currentSessionId()", "timeout": 8},
+  {"sleep": 1.5},
+  {"name": "jobs: a chat is open and no card shows", "eval": "(KBDock.show('chat'), document.getElementById('job-answers').classList.contains('hidden'))", "expect": true},
+  {"eval": "(window.__sent = [], window.__realFetch = window.fetch, window.fetch = (u, o) => /\\/jobs\\/\\d+\\/answer$/.test(String(u)) ? (window.__sent.push([String(u), JSON.parse(o.body)]), Promise.resolve(new Response(JSON.stringify(window.__refuse ? {detail: 'This has changed.'} : {ok: true}), {status: window.__refuse ? 409 : 200, headers: {'Content-Type': 'application/json'}}))) : window.__realFetch(u, o), window.__jobs = [{id: 7, kind: 'factory.plan', status: 'sleeping', ask: {signal: 'factory.decision', key: 'p1:plan:1', title: 'Approve the plan and start building: Widgets', detail: Array.from({length: 40}, (_, i) => (i + 1) + '. A part with <b>markup</b> and a_very_long_name_without_any_break_'.repeat(3)).join('\\n'), needsNote: true, canApprove: true}}], KBJobs.render(KBApp.currentSessionId(), window.__jobs), true)", "expect": true},
+  {"name": "jobs: the question shows as text, inside the screen, with its three buttons reachable", "eval": "(() => { const c = document.querySelector('.job-answer'); const r = c.getBoundingClientRect(); const b = [...c.querySelectorAll('.job-actions button')]; return !c.querySelector('b') && r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth && b.length === 3 && b.every((x) => { const q = x.getBoundingClientRect(); return q.height > 0 && q.bottom <= innerHeight && document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2) === x; }); })()", "expect": true},
+  {"screenshot": "job_answer.png"},
+  {"name": "jobs: Send back asks for a note first and sends nothing", "eval": "(document.querySelectorAll('.job-actions button')[1].click(), [window.__sent.length, document.querySelector('.job-note').classList.contains('hidden')])", "expect": [0, false]},
+  {"type": ".job-note", "text": "Smaller parts"},
+  {"name": "jobs: the same question arriving again keeps the note", "eval": "(KBJobs.render(KBApp.currentSessionId(), window.__jobs), document.querySelector('.job-note').value)", "expect": "Smaller parts"},
+  {"name": "jobs: the buttons stay in reach with the note open", "eval": "[...document.querySelectorAll('.job-actions button')].every((x) => { const q = x.getBoundingClientRect(); return document.elementFromPoint(q.x + q.width / 2, q.bottom - 2) === x; })", "expect": true},
+  {"screenshot": "job_note.png"},
+  {"eval": "(window.__refuse = true, document.querySelectorAll('.job-actions button')[1].click(), true)", "expect": true},
+  {"name": "jobs: a refused answer keeps the card, the note and working buttons", "wait": "window.__sent.length === 1 && document.querySelector('.job-note')?.value === 'Smaller parts' && !document.querySelector('.job-actions button').disabled", "timeout": 5},
+  {"eval": "(window.__refuse = false, document.querySelectorAll('.job-actions button')[1].click(), true)", "expect": true},
+  {"wait": "document.getElementById('job-answers').classList.contains('hidden')", "timeout": 5},
+  {"name": "jobs: the answer names the question that was shown", "eval": "window.__sent[1][1]", "expect": {"key": "p1:plan:1", "approved": false, "note": "Smaller parts"}},
+  {"eval": "(KBJobs.render(KBApp.currentSessionId(), [{id: 8, kind: 'factory.build', ask: {key: 'k', title: 'Set aside', needsNote: true, canApprove: false}}]), true)", "expect": true},
+  {"name": "jobs: nothing saved, no Approve", "eval": "document.querySelector('.job-actions button').offsetParent === null", "expect": true},
+  {"eval": "(window.fetch = window.__realFetch, KBJobs.render('', []), true)", "expect": true}
+]

@@ -26,6 +26,9 @@ BUILTIN_COMBO_NAMES = ("knowledge", "code", "cheap", "general")
 #   code       strongest coding models at the effort where more stops paying, then other pools
 #   general    best value among strong models
 #   cheap      bounded subagent work: lowest cost first
+# Order (maintainer, 2026-12-31): Claude and Gemini through pi-durable, each followed by its native CLI
+# in case Pi can't be reached. OpenCode's free models come last, only in `code`, and only through the
+# OpenCode CLI: the provider refuses them to other clients.
 DEFAULT_COMBOS: dict[str, list[dict[str, Any]]] = json.loads(
     BUNDLED_MODELS_PATH.read_text(encoding="utf-8")
 )["default_combos"]
@@ -106,6 +109,11 @@ def get_combos(cfg_data: dict | None) -> dict[str, list[dict[str, Any]]]:
             except ValueError:
                 continue
     return out
+
+
+def is_coding_only(option: dict[str, Any]) -> bool:
+    """OpenCode's own models: a last resort for coding, never for planning, reviews or other work."""
+    return str(option.get("model") or "").lower().startswith("opencode/")
 
 
 def _match_candidates(entry: dict[str, Any], options: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -212,7 +220,8 @@ def resolve_combo(
         })
 
     if allow_rank_fallback:
-        fb = pick_fallback(options, eff_kind, ex, cooled_fn)
+        allowed = options if cname == "code" else [o for o in options if not is_coding_only(o)]
+        fb = pick_fallback(allowed, eff_kind, ex, cooled_fn)
         if fb:
             return {
                 "picked": fb,

@@ -115,7 +115,6 @@ def default_config(kb_root: Path = KB_ROOT) -> dict:
         "combos": {},
         "maintenance": {
             "auto_gate_after_kb_write": True,
-            "weekly_scan_enabled": True,
             "last_health_scan": None,
             "auto_resume_on_quota_refresh": True,
             "auto_resume_max_attempts": 4,

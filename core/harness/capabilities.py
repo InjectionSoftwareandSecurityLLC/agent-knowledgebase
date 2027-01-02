@@ -57,6 +57,7 @@ REQUIRED_ASSETS = (
     "core/harness/pi_durable/runner.mjs",
     "core/harness/pi_durable/auth.mjs",
     "core/harness/pi_durable/kb-guards.mjs",
+    "core/harness/pi_durable/tool-args.mjs",
     "core/harness/pi_durable/kb-jobs.mjs",
     "core/harness/static/chat_search.js",
     "core/harness/static/combos_costs.js",

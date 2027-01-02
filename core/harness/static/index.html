@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>KB// Harness</title>
-  <link rel="stylesheet" href="/static/app.css?v=20261224b" />
+  <link rel="stylesheet" href="/static/app.css?v=20261231a" />
   <link rel="stylesheet" href="/static/theme.css?v=20261223a" />
   <link rel="stylesheet" href="/static/live.css?v=20261224a" />
 </head>
@@ -330,6 +330,7 @@
               <button id="auto-resume-cancel-btn" type="button" class="btn ghost sm">Cancel</button>
             </div>
           </div>
+          <div id="job-answers" class="job-answers hidden" role="region" aria-label="Jobs waiting for your answer"></div>
           <div id="chat-messages" class="chat-messages" aria-live="polite">
             <div class="empty-state">
               <p class="machine-title">READY FOR INPUT</p>
@@ -805,6 +806,9 @@
       <!-- Model-First Catalog -->
       <div class="sheet-section">
         <div class="sheet-section-title">MODELS &amp; EFFORT</div>
+        <div class="catalog-search">
+          <input id="model-catalog-search" type="search" placeholder="Search models, harnesses, providers..." aria-label="Search models" />
+        </div>
         <div id="model-catalog-grid" class="model-catalog"></div>
         <details id="older-models-details" class="catalog-more hidden">
           <summary id="older-models-summary">OLDER &amp; EXTRA MODELS</summary>
@@ -828,6 +832,7 @@
           </label>
           <label class="field">
             <span>Model</span>
+            <input id="ctrl-model-filter" type="search" placeholder="Filter models..." aria-label="Filter model list" />
             <select id="ctrl-model" aria-label="Model"></select>
           </label>
           <label class="field">
@@ -905,7 +910,8 @@
   <script src="/static/complete.js?v=20261217n"></script>
   <script src="/static/theme.js?v=20261217n"></script>
   <script src="/static/mobile_nav.js?v=20261224a"></script>
-  <script src="/static/app.js?v=20261224d"></script>
+  <script src="/static/job_answer.js?v=20261231a"></script>
+  <script src="/static/app.js?v=20261231a"></script>
   <script src="/static/sso_continue.js?v=20261223a"></script>
   <script src="/static/wake_local.js?v=20261221a"></script>
   <script src="/static/voice.js?v=20261223a"></script>

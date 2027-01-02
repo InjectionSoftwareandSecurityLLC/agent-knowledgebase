@@ -3,8 +3,8 @@
 Runs durable conversations, native KB tools & multi-phase `defineTask`/`defineSignal` jobs
 (`core/harness/pi_durable/`), enforces KB guards + parallel claims + bash output filtering
 via `ToolTask` hooks, supports mid-turn live steering (`req.control`), resolves Anthropic OAuth
-from env -> `~/.pi/agent/auth.json` -> OS keystore fallback (Keychain/keyring), and reuses
-live Claude 5h/weekly and GitHub Copilot quota readouts.
+from env -> `~/.pi/agent/auth.json` -> OS keystore fallback (Keychain/keyring), and queries
+live Claude 5h/weekly, GitHub Copilot, and Google Gemini App (`GetUsageInfo`) quota readouts.
 """
 from __future__ import annotations
 
@@ -21,9 +21,11 @@ from typing import AsyncIterator
 
 from ..config import DEFAULT_CONFIG_DIR, ensure_private_dir
 from .base import (
+    ASK_PROMPT,
     CLAIMS_SCRIPT,
     KB_CLI_SCRIPT,
     MAX_STEP_OUTPUT,
+    NATIVE_TOOL_PROMPT,
     STREAM_LIMIT,
     TOOL_GUARD_SCRIPT,
     BaseAdapter,
@@ -34,6 +36,7 @@ from .base import (
     build_effective_prompt,
     drain_stderr,
     safe_cli_token,
+    split_model_effort,
     tool_step,
     track_process,
     watch_cancel_with_kill,
@@ -42,6 +45,12 @@ from .base import (
 PI_DURABLE_DIR = Path(__file__).resolve().parent.parent / "pi_durable"
 RUNNER_SCRIPT = PI_DURABLE_DIR / "runner.mjs"
 FACTORY_DURABLE_EXT = Path(__file__).resolve().parent.parent / "factory_durable_ext.mjs"
+
+FACTORY_TOOL_PROMPT = (
+    " For the Software Factory: `factory_plan`, `factory_build`, `factory_status`, `factory_gate`, not `factory plan`, "
+    "`build`, `resume` or `decide` in bash. They follow a run to its end and ask the user whatever needs deciding; "
+    "never answer for the user."
+)
 
 _KEYCHAIN_SERVICE = "kb-harness-factory"
 _KEYCHAIN_ACCOUNT = "claude-oauth-token"
@@ -134,6 +143,21 @@ def _auth_env_overrides() -> dict[str, str]:
     return env
 
 
+def _agy_bin_env_overrides() -> dict[str, str]:
+    """Pass official `agy` binary path to `pi-antigravity` when LaunchAgent/systemd PATH omits ~/.gemini/bin."""
+    if os.environ.get("ANTIGRAVITY_ACP_BIN"):
+        return {}
+    try:
+        from .agy import _find_binary as _find_agy_binary
+
+        agy_bin = _find_agy_binary()
+        if agy_bin:
+            return {"ANTIGRAVITY_ACP_BIN": agy_bin}
+    except Exception:
+        pass
+    return {}
+
+
 def _extra_extensions_env() -> str:
     """Attach private Software Factory durable extension when present (omitted cleanly in OSS exports)."""
     extras: list[str] = []
@@ -147,12 +171,25 @@ def _extra_extensions_env() -> str:
     return ",".join(dict.fromkeys(extras))
 
 
+def session_db(config_dir: str | os.PathLike, session_id: str, backend_session_id: str = "") -> Path:
+    """The chat's database: the one its backend id names, if that is inside our folder, else the one for its id."""
+    root = (Path(config_dir) / "pi_durable_sessions").resolve()
+    raw = safe_cli_token(backend_session_id or f"kb-{session_id}", "session_id")
+    if raw.endswith(".sqlite") and ("/" in raw or "\\" in raw):
+        cand = Path(raw).resolve()
+        if cand.is_relative_to(root):
+            return cand
+    fname = re.sub(r"[^A-Za-z0-9._-]", "_", Path(raw).stem or raw).strip("._") or f"kb-{session_id}"
+    return root / f"{fname}.sqlite"
+
+
 def _probe_models_and_auth(node_bin: str, *, force: bool = False) -> dict:
     now = time.monotonic()
     if not force and _DETECT_CACHE["info"] is not None and (now - float(_DETECT_CACHE["ts"])) < _DETECT_CACHE_TTL:
         return dict(_DETECT_CACHE["info"])  # type: ignore[arg-type]
     env = dict(os.environ)
     env.update(_auth_env_overrides())
+    env.update(_agy_bin_env_overrides())
     try:
         r = subprocess.run(
             [node_bin, str(RUNNER_SCRIPT), "--list-models"],
@@ -170,6 +207,161 @@ def _probe_models_and_auth(node_bin: str, *, force: bool = False) -> dict:
     except Exception:
         pass
     return {"authStatus": {}, "models": []}
+
+
+_GEMINI_APP_TIER_LABELS = {
+    "free": "Free",
+    "plus": "AI Plus",
+    "pro": "AI Pro",
+    "ultra": "AI Ultra",
+    "ultra_neon": "AI Ultra",
+}
+
+
+def _probe_gemini_app_quota(node_bin: str) -> dict | None:
+    """Query live `GetUsageInfo` / `GetUserStatus` for `gemini-app` via `runner.mjs --gemini-app-quota`."""
+    env = dict(os.environ)
+    try:
+        r = subprocess.run(
+            [node_bin, str(RUNNER_SCRIPT), "--gemini-app-quota"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=env,
+            check=False,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            data = json.loads(r.stdout.strip())
+            if isinstance(data, dict) and data.get("ok"):
+                return data
+    except Exception:
+        pass
+    return None
+
+
+def _build_gemini_app_quota(
+    probe: dict | None,
+    gapp: dict,
+    models: list[dict],
+) -> tuple[list[dict], dict[str, dict], str] | None:
+    """Format real `pi-gemini-app` `GetUsageInfo` rows into KB Harness buckets and model_quota."""
+    if not isinstance(probe, dict) or not probe.get("ok"):
+        return None
+    rows = probe.get("usageRows")
+    if not isinstance(rows, list) or not rows:
+        return None
+
+    from ..quota import classify_remaining, format_reset_eta, format_reset_when
+
+    tier_raw = str(probe.get("tier") or gapp.get("tier") or "").strip().lower()
+    tier_label = _GEMINI_APP_TIER_LABELS.get(tier_raw, tier_raw.title() if tier_raw else "")
+    plan_label = f"Gemini {tier_label}" if tier_label else "Gemini App"
+
+    gem_buckets: list[dict] = []
+    windows: list[dict] = []
+    for idx, row in enumerate(rows):
+        if not isinstance(row, dict):
+            continue
+        pct_raw = row.get("providerPercent")
+        if isinstance(pct_raw, (int, float)):
+            used_pct = round(max(0.0, min(100.0, float(pct_raw))), 1)
+            rem: float | None = round(max(0.0, min(1.0, 1.0 - float(pct_raw) / 100.0)), 4)
+        else:
+            used_pct = None
+            rem = None
+
+        raw_label = str(row.get("label") or "").strip()
+        low_label = raw_label.lower()
+        gtype = row.get("groupType")
+        if "weekly" in low_label or gtype == 2:
+            win = "weekly"
+            bid = "pi-durable-gemini-app-weekly"
+            blabel = "Gemini App · weekly"
+        elif "current" in low_label or "5-hour" in low_label or "5h" in low_label or gtype == 1:
+            win = "5h"
+            bid = "pi-durable-gemini-app-5h"
+            blabel = "Gemini App · 5h"
+        else:
+            slug = re.sub(r"[^a-z0-9]+", "-", low_label).strip("-") or str(idx)
+            win = slug
+            bid = f"pi-durable-gemini-app-{slug}"
+            blabel = f"Gemini App · {raw_label or 'usage'}"
+
+        rtime = row.get("providerTimestamp")
+        rtime_s = str(rtime).strip() if isinstance(rtime, str) and rtime.strip() else None
+        st = classify_remaining(rem)
+        eta = format_reset_eta(rtime_s)
+        when = format_reset_when(rtime_s)
+
+        desc = ""
+        for hi in row.get("helpItems") or []:
+            if isinstance(hi, dict) and str(hi.get("label") or "").strip().lower() == low_label:
+                desc = str(hi.get("description") or "").strip()
+                break
+        if not desc:
+            desc = "Gemini App 5-hour usage window (separate from Antigravity)." if win == "5h" else (
+                "Gemini App weekly usage window (separate from Antigravity)." if win == "weekly" else
+                "Gemini App subscription usage window."
+            )
+
+        gem_buckets.append({
+            "id": bid,
+            "group": "Pi Durable · Gemini App",
+            "quota_group": "gemini-app",
+            "label": blabel,
+            "window": win,
+            "remaining": rem,
+            "used_pct": used_pct,
+            "reset_time": rtime_s,
+            "reset_eta": eta,
+            "reset_when": when,
+            "status": st,
+            "description": desc,
+        })
+        windows.append({
+            "window": win,
+            "remaining": rem,
+            "reset_time": rtime_s,
+            "reset_eta": eta,
+            "reset_when": when,
+            "status": st,
+        })
+
+    if not gem_buckets:
+        return None
+
+    valid_gb = [b for b in gem_buckets if isinstance(b.get("remaining"), (int, float))]
+    limiting_gb = min(valid_gb, key=lambda b: (b["remaining"], 0 if b.get("window") == "weekly" else 1)) if valid_gb else None
+    min_rem = limiting_gb["remaining"] if limiting_gb else None
+    st = classify_remaining(min_rem)
+    five_gb = next((b for b in valid_gb if b.get("window") == "5h"), None)
+    wk_gb = next((b for b in valid_gb if b.get("window") == "weekly"), None)
+    note = f"{plan_label} · Gemini App window (separate from Antigravity)"
+
+    mq: dict[str, dict] = {}
+    for m in models:
+        if m["id"].startswith("gemini-app/"):
+            mq_entry: dict = {
+                "group": "Pi Durable · Gemini App",
+                "quota_group": "gemini-app",
+                "remaining": min_rem,
+                "status": st,
+                "note": note,
+                "windows": windows,
+            }
+            if five_gb is not None:
+                mq_entry["five_hour"] = five_gb["remaining"]
+            if wk_gb is not None:
+                mq_entry["weekly"] = wk_gb["remaining"]
+            if limiting_gb is not None:
+                if limiting_gb.get("window"):
+                    mq_entry["limiting"] = limiting_gb["window"]
+                for k in ("reset_time", "reset_eta", "reset_when"):
+                    if limiting_gb.get(k):
+                        mq_entry[k] = limiting_gb[k]
+            mq[m["id"]] = mq_entry
+
+    return gem_buckets, mq, plan_label
 
 
 def _node_version(node_bin: str) -> str:
@@ -237,19 +429,31 @@ class PiDurableAdapter(BaseAdapter):
                         if cq.get("plan"):
                             plan_parts.append(str(cq["plan"]))
                         claude_buckets_added = True
-                        min_rem = min(
-                            (b["remaining"] for b in cq["buckets"] if isinstance(b.get("remaining"), (int, float))),
-                            default=None,
-                        )
-                        st = "exhausted" if (min_rem is not None and min_rem <= 0) else ("low" if (min_rem is not None and min_rem < 0.20) else "ok")
+                        valid_b = [b for b in cq["buckets"] if isinstance(b.get("remaining"), (int, float))]
+                        limiting_b = min(valid_b, key=lambda b: (b["remaining"], 0 if b.get("window") == "weekly" else 1)) if valid_b else None
+                        min_rem = limiting_b["remaining"] if limiting_b else None
+                        st = "exhausted" if (min_rem is not None and min_rem <= 0.001) else ("low" if (min_rem is not None and min_rem <= 0.10) else "ok")
+                        five_b = next((b for b in valid_b if b.get("window") == "5h"), None)
+                        wk_b = next((b for b in valid_b if b.get("window") == "weekly"), None)
                         for m in models:
                             if m["id"].startswith("anthropic/"):
-                                model_quota[m["id"]] = {
+                                mq_entry = {
                                     "group": "Pi Durable · Anthropic",
                                     "remaining": min_rem,
                                     "status": st,
                                     "note": "shared Claude subscription window",
                                 }
+                                if five_b is not None:
+                                    mq_entry["five_hour"] = five_b["remaining"]
+                                if wk_b is not None:
+                                    mq_entry["weekly"] = wk_b["remaining"]
+                                if limiting_b is not None:
+                                    if limiting_b.get("window"):
+                                        mq_entry["limiting"] = limiting_b["window"]
+                                    for k in ("reset_time", "reset_eta", "reset_when"):
+                                        if limiting_b.get(k):
+                                            mq_entry[k] = limiting_b[k]
+                                model_quota[m["id"]] = mq_entry
                 except Exception:
                     pass
             if not claude_buckets_added:
@@ -290,17 +494,140 @@ class PiDurableAdapter(BaseAdapter):
             except Exception:
                 pass
 
-        for prov in ("google", "openai", "openrouter"):
+        # Query Google Gemini App's own live 5h/weekly GetUsageInfo window (separate from Antigravity).
+        gapp = auth_status.get("gemini-app") or {}
+        if gapp.get("ready"):
+            any_ready = True
+            gemini_buckets_added = False
+            try:
+                gq = _build_gemini_app_quota(_probe_gemini_app_quota(node_bin), gapp, models)
+                if gq is not None:
+                    gbuckets, gmq, gplan = gq
+                    buckets.extend(gbuckets)
+                    model_quota.update(gmq)
+                    if gplan:
+                        plan_parts.append(gplan)
+                    gemini_buckets_added = True
+            except Exception:
+                pass
+            if not gemini_buckets_added:
+                tier = str(gapp.get("tier") or "").strip()
+                tier_suffix = f" ({tier})" if tier else ""
+                buckets.append({
+                    "id": "pi-durable-gemini-app",
+                    "group": "Pi Durable · Gemini App",
+                    "quota_group": "gemini-app",
+                    "label": f"gemini-app · {str(gapp.get('authType', 'ready'))}{tier_suffix}",
+                    "window": "runtime",
+                    "remaining": None,
+                    "reset_time": None,
+                    "reset_eta": "",
+                    "status": "unknown",
+                    "description": "gemini-app provider inside Pi Durable (separate from Antigravity).",
+                })
+                for m in models:
+                    if m["id"].startswith("gemini-app/"):
+                        model_quota[m["id"]] = {
+                            "group": "Pi Durable · Gemini App",
+                            "quota_group": "gemini-app",
+                            "remaining": None,
+                            "status": "unknown",
+                        }
+
+        # Reuse Antigravity's real 5h/weekly quota readout for `antigravity/*` models (backed by official `agy acp`).
+        ag = auth_status.get("antigravity") or {}
+        if ag.get("ready"):
+            any_ready = True
+            agy_buckets_added = False
+            try:
+                from .agy import AgyAdapter, agy_quota_group
+
+                aq = AgyAdapter().get_quota()
+                raw_buckets = [b for b in (aq.get("buckets") or []) if isinstance(b, dict)]
+                if raw_buckets:
+                    by_qgroup: dict[str, list[dict]] = {}
+                    for b in raw_buckets:
+                        qg = str(b.get("quota_group") or "").strip().lower()
+                        if qg not in ("gemini", "3p"):
+                            bid_l = str(b.get("id") or "").lower()
+                            qg = "3p" if ("3p" in bid_l or "claude" in bid_l) else "gemini"
+                        pd_qg = f"antigravity-{qg}"
+                        nb = dict(b)
+                        nb["id"] = f"pi-durable-antigravity-{b.get('id', qg)}"
+                        nb["group"] = "Pi Durable · Antigravity (3p)" if qg == "3p" else "Pi Durable · Antigravity"
+                        nb["quota_group"] = pd_qg
+                        buckets.append(nb)
+                        by_qgroup.setdefault(qg, []).append(nb)
+                    plan_parts.append("Antigravity")
+                    agy_buckets_added = True
+
+                    for m in models:
+                        if not m["id"].startswith("antigravity/"):
+                            continue
+                        bare = m["id"].split("/", 1)[1]
+                        qg = agy_quota_group(bare) or "gemini"
+                        grp_buckets = by_qgroup.get(qg) or by_qgroup.get("gemini") or []
+                        valid_b = [b for b in grp_buckets if isinstance(b.get("remaining"), (int, float))]
+                        limiting_b = min(valid_b, key=lambda b: (b["remaining"], 0 if b.get("window") == "weekly" else 1)) if valid_b else None
+                        min_rem = limiting_b["remaining"] if limiting_b else None
+                        st = "exhausted" if (min_rem is not None and min_rem <= 0.001) else ("low" if (min_rem is not None and min_rem <= 0.10) else ("ok" if min_rem is not None else "unknown"))
+                        five_b = next((b for b in valid_b if b.get("window") == "5h"), None)
+                        wk_b = next((b for b in valid_b if b.get("window") == "weekly"), None)
+                        mq_entry: dict = {
+                            "group": "Pi Durable · Antigravity (3p)" if qg == "3p" else "Pi Durable · Antigravity",
+                            "quota_group": f"antigravity-{qg}",
+                            "remaining": min_rem,
+                            "status": st,
+                            "note": "Antigravity 3p pool (via agy ACP)" if qg == "3p" else "Antigravity pool (via agy ACP — separate from Gemini App)",
+                        }
+                        if five_b is not None:
+                            mq_entry["five_hour"] = five_b["remaining"]
+                        if wk_b is not None:
+                            mq_entry["weekly"] = wk_b["remaining"]
+                        if limiting_b is not None:
+                            if limiting_b.get("window"):
+                                mq_entry["limiting"] = limiting_b["window"]
+                            for k in ("reset_time", "reset_eta", "reset_when"):
+                                if limiting_b.get(k):
+                                    mq_entry[k] = limiting_b[k]
+                        model_quota[m["id"]] = mq_entry
+            except Exception:
+                pass
+            if not agy_buckets_added:
+                buckets.append({
+                    "id": "pi-durable-antigravity",
+                    "group": "Pi Durable · Antigravity",
+                    "quota_group": "antigravity-gemini",
+                    "label": "antigravity · agy ACP",
+                    "window": "runtime",
+                    "remaining": None,
+                    "reset_time": None,
+                    "reset_eta": "",
+                    "status": "unknown",
+                    "description": "Antigravity provider inside Pi Durable (via official agy ACP).",
+                })
+                for m in models:
+                    if m["id"].startswith("antigravity/"):
+                        model_quota[m["id"]] = {
+                            "group": "Pi Durable · Antigravity",
+                            "quota_group": "antigravity-gemini",
+                            "remaining": None,
+                            "status": "unknown",
+                        }
+
+        for prov in ("google", "openai", "openrouter", "opencode"):
             pinfo = auth_status.get(prov) or {}
             if not pinfo.get("ready"):
                 continue
             any_ready = True
             is_key = str(pinfo.get("authType", "")).lower() == "api_key"
             st = "metered" if is_key else "unknown"
+            tier = str(pinfo.get("tier") or "").strip()
+            tier_suffix = f" ({tier})" if tier else ""
             buckets.append({
                 "id": f"pi-durable-{prov}",
                 "group": f"Pi Durable · {prov}",
-                "label": f"{prov} · {'API key' if is_key else pinfo.get('authType', 'ready')}",
+                "label": f"{prov} · {'API key' if is_key else str(pinfo.get('authType', 'ready')) + tier_suffix}",
                 "window": "metered" if is_key else "runtime",
                 "remaining": None,
                 "reset_time": None,
@@ -330,25 +657,13 @@ class PiDurableAdapter(BaseAdapter):
             )
             return
 
-        sess_dir = ensure_private_dir(
-            Path(os.environ.get("KB_HARNESS_CONFIG_DIR", str(DEFAULT_CONFIG_DIR))) / "pi_durable_sessions"
-        )
-        raw_sid = safe_cli_token(req.backend_session_id or f"kb-{req.session_id}", "session_id")
-        sess_root = sess_dir.resolve()
-        db_path = ""
-        if raw_sid.endswith(".sqlite") and ("/" in raw_sid or "\\" in raw_sid):
-            cand = Path(raw_sid).resolve()
-            try:
-                if os.path.commonpath([str(sess_root), str(cand)]) == str(sess_root):
-                    db_path = str(cand)
-            except ValueError:
-                db_path = ""
-        if not db_path:
-            fname = re.sub(r"[^A-Za-z0-9._-]", "_", Path(raw_sid).stem or raw_sid).strip("._") or f"kb-{req.session_id}"
-            db_path = str(sess_root / f"{fname}.sqlite")
+        config_dir = Path(os.environ.get("KB_HARNESS_CONFIG_DIR", str(DEFAULT_CONFIG_DIR)))
+        ensure_private_dir(config_dir / "pi_durable_sessions")
+        db_path = str(session_db(config_dir, req.session_id, req.backend_session_id))
 
         extra_env: dict[str, str] = {
             **_auth_env_overrides(),
+            **_agy_bin_env_overrides(),
             "KB_GUARD_PYTHON": sys.executable,
             "KB_TOOL_GUARD_SCRIPT": TOOL_GUARD_SCRIPT,
             "KB_CLI_SCRIPT": KB_CLI_SCRIPT,
@@ -371,10 +686,13 @@ class PiDurableAdapter(BaseAdapter):
             req.mode or "auto",
         ]
 
-        prompt = build_effective_prompt(req)
+        prompt = build_effective_prompt(
+            req, native_tools=NATIVE_TOOL_PROMPT + (ASK_PROMPT if req.can_ask else "")
+            + (FACTORY_TOOL_PROMPT if str(FACTORY_DURABLE_EXT) in extras else ""))
         yield StreamEvent(type="session_id", text=db_path)
 
         emitted_error = False
+        how_it_ended = ""
         with PushGuardEnv(allow_push=req.allow_push, extra_env=extra_env, req=req) as env:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -393,14 +711,14 @@ class PiDurableAdapter(BaseAdapter):
                     await proc.stdin.drain()
 
             async def _abort() -> None:
-                await _send({"type": "abort"})
+                await _send({"type": "detach" if getattr(ctrl, "detach", False) else "abort"})
 
+            ctrl = getattr(req, "control", None)
             stderr_task = asyncio.create_task(drain_stderr(proc.stderr))
             watcher = asyncio.create_task(watch_cancel_with_kill(proc, cancel_event, on_abort=_abort))
 
             # Optional mid-turn live steering via req.control (LiveControl.get() / close())
             steer_task: asyncio.Task | None = None
-            ctrl = getattr(req, "control", None)
             if ctrl is not None:
                 ctrl.ready = True
 
@@ -420,6 +738,8 @@ class PiDurableAdapter(BaseAdapter):
                                 txt = str(msg.get("text") or "").strip()
                                 if txt:
                                     await _send({"type": "steer", "content": txt})
+                            elif mtype in ("answer", "cancel_job"):  # the user, about a job that waits for them
+                                await _send(msg)
                         else:
                             txt = str(msg).strip()
                             if txt:
@@ -430,12 +750,20 @@ class PiDurableAdapter(BaseAdapter):
 
             try:
                 assert proc.stdin is not None and proc.stdout is not None
-                await _send({
+                base_model, effort = split_model_effort(req.model or "anthropic/claude-sonnet-5-6")
+                prompt_cmd = {
                     "type": "prompt",
                     "content": prompt,
-                    "model": req.model or "anthropic/claude-sonnet-5-6",
+                    "model": base_model,
                     "requestId": f"{req.session_id}-{int(time.time() * 1000)}",
-                })
+                }
+                if effort:
+                    prompt_cmd["thinking"] = effort
+                if req.drop_jobs:
+                    prompt_cmd["dropJobs"] = True
+                if req.resume_job is not None:
+                    prompt_cmd = {"type": "resume", "answer": req.resume_job.get("answer"), "cancelJob": req.resume_job.get("cancel")}
+                await _send(prompt_cmd)
 
                 open_steps: dict[str, dict] = {}
                 step_seq = 0
@@ -464,7 +792,7 @@ class PiDurableAdapter(BaseAdapter):
                         tname = str(rec.get("name") or "tool")
                         st = str(rec.get("status") or "running")
                         ui_state = "done" if st == "done" else "active"
-                        ev = tool_step(tid, tname, {}, state=ui_state)
+                        ev = tool_step(tid, tname, rec.get("args"), state=ui_state)
                         out_txt = str(rec.get("output") or "")
                         if out_txt:
                             ev.data["output"] = _clip(out_txt, MAX_STEP_OUTPUT)
@@ -474,17 +802,24 @@ class PiDurableAdapter(BaseAdapter):
                         tid = str(rec.get("callId") or "")
                         base_data = open_steps.pop(tid, None)
                         if base_data is None:
-                            base_data = tool_step(tid or f"pd-t-{step_seq + 1}", str(rec.get("name") or "tool"), {}, state="done").data
+                            base_data = tool_step(tid or f"pd-t-{step_seq + 1}", str(rec.get("name") or "tool"), rec.get("args"), state="done").data
                         data = dict(base_data)
                         data["state"] = "error" if rec.get("isError") else "done"
                         out_txt = str(rec.get("output") or "")
                         if out_txt:
                             data["output"] = _clip(out_txt, MAX_STEP_OUTPUT)
                         yield StreamEvent(type="tool", text=data["label"], data=data)
+                    elif rtype == "parked" and not req.can_ask:
+                        await _send({"type": "abort"})
+                        emitted_error = True
+                        yield StreamEvent(type="error", text="Stopped: this needs the user's answer, and they can only be asked in a chat of their own.")
+                    elif rtype in ("jobs", "parked"):
+                        yield StreamEvent(type=rtype, data={"jobs": rec.get("jobs") or []})
                     elif rtype == "error":
                         emitted_error = True
                         yield StreamEvent(type="error", text=str(rec.get("text") or "Pi Durable error"))
                     elif rtype == "done":
+                        how_it_ended = str(rec.get("status") or "")
                         await _send({"type": "close"})
                         break
 
@@ -494,7 +829,9 @@ class PiDurableAdapter(BaseAdapter):
                     pass
                 rc = await proc.wait()
                 stderr_txt = await stderr_task
-                if cancel_event.is_set():
+                if how_it_ended == "detached":
+                    yield StreamEvent(type="detached")
+                elif cancel_event.is_set():
                     yield StreamEvent(type="status", text="Turn cancelled.")
                 elif rc != 0 and not emitted_error:
                     yield StreamEvent(type="error", text=stderr_txt or f"pi-durable exited with status {rc}")

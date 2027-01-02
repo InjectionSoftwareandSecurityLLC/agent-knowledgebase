@@ -2,7 +2,9 @@
 // KB Harness Pi Durable runtime bridge (`--list-models`, `--rpc`, `--run-task`).
 // Runs `@earendil-works/pi-durable` over SQLite (`openNodeSqliteStorage`) with KB guards,
 // multi-phase durable KB jobs, optional extra extensions (e.g. private Software Factory jobs),
-// live streaming (`delta`, `thinking`, `tool`, `task_graph`, `usage`), and mid-turn steering.
+// live streaming (`delta`, `thinking`, `tool`, `task_graph`, `jobs`, `usage`), and mid-turn steering.
+// A turn whose jobs all wait for a person ends `parked`: the process exits, the work stays in the database, and a later
+// run gets the person's answer with `{type: "resume", answer}` and carries on.
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -26,11 +28,14 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools, createReadTool } from "@earendil-works/pi-durable/tools";
 
-import { buildModels, discoverModelsAndAuth } from "./auth.mjs";
+import { buildModelsAsync, discoverModelsAndAuthClean, probeGeminiAppQuota, shutdownOptionalProviders } from "./auth.mjs";
+import { collectToolArgs } from "./tool-args.mjs";
 import { createKbGuardsExtension } from "./kb-guards.mjs";
-import { createKbDurableJobsExtension, KbWorkflowSignal } from "./kb-jobs.mjs";
+import { createKbDurableJobsExtension, kbJobSignals } from "./kb-jobs.mjs";
 
 const ctx = BACKGROUND_CONTEXT;
+const JOB_KIND = /^(kb|factory)\./;
+const jobSignals = new Map(Object.entries(kbJobSignals));
 
 function emit(obj) {
   process.stdout.write(JSON.stringify(obj) + "\n");
@@ -68,7 +73,7 @@ async function loadExtraExtensions(workspacePath) {
       const mod = await import(pathToFileURL(abs).href);
       const factory = mod.createExtension || mod.default;
       if (typeof factory === "function") {
-        const ext = await factory({ workspacePath, sdk });
+        const ext = await factory({ workspacePath, sdk, registerJobSignal: (s) => jobSignals.set(s.token.name, s) });
         if (ext) exts.push(ext);
       }
     } catch (err) {
@@ -148,7 +153,7 @@ async function openDurableHarness({ dbPath, workspacePath, mode }) {
   }
   const storage = await openNodeSqliteStorage(dbPath || ":memory:", { prefix: "pi_" });
   chmodPrivateSqlite(dbPath);
-  const models = buildModels();
+  const models = await buildModelsAsync(undefined, { workspacePath });
   const registry = createRegistry();
 
   if (mode === "plan") {
@@ -170,8 +175,32 @@ async function openDurableHarness({ dbPath, workspacePath, mode }) {
     env: () => env,
   }, ctx);
   chmodPrivateSqlite(dbPath);
-  harness.resume();
+  // Not resumed here: left work starts with the first command (submit, wait and abort all start it), when the watches are up.
   return { harness, registry, models };
+}
+
+/** The live durable jobs, as the harness shows them; `ask` is what one waits for a person to answer. */
+async function liveJobs(harness) {
+  const { tasks } = await harness.inspect(ctx);
+  const jobs = [];
+  for (const { record: rec } of tasks) {
+    if (!JOB_KIND.test(rec.kind) || rec.abortRequested) continue;
+    const ask = rec.state.status === "sleeping" && rec.state.signals?.length ? rec.state.checkpoint?.ask : null;
+    jobs.push({ id: rec.id, kind: rec.kind, status: rec.state.status, ask: ask || null });
+  }
+  return jobs;
+}
+
+/** Deliver a person's answer to the job that asked, only for the question they were shown. */
+async function answerJob(harness, { taskId, key, approved, note, by }) {
+  const rec = await harness.getTask(Number(taskId), ctx);
+  const ask = rec?.state?.checkpoint?.ask;
+  if (rec?.state?.status !== "sleeping" || !ask || ask.key !== key) throw new Error("This job isn't waiting for that answer any more.");
+  const sig = jobSignals.get(ask.signal);
+  if (!sig) throw new Error(`Nothing here can deliver ${ask.signal}.`);
+  const value = sig.encode({ approved: Boolean(approved), note: String(note || ""), by: String(by || "user") }, ask);
+  const result = await harness.signal(rec.id, sig.token, ask.key, value, ctx);
+  if (result !== "delivered") throw new Error(`The answer wasn't taken (${result}).`);
 }
 
 async function runTaskCli(args) {
@@ -201,6 +230,7 @@ async function runTaskCli(args) {
     if (!ok) process.exitCode = 1;
   } finally {
     await harness.close(ctx);
+    await shutdownOptionalProviders();
   }
 }
 
@@ -224,6 +254,7 @@ async function runRpc(args) {
   });
   const seenToolResults = new Set();
   const lastToolStates = new Map();
+  const toolArgs = new Map();
 
   const viewWatch = await root.watch(ctx, { min: 25, max: 50 });
   viewWatch.start(async (call) => {
@@ -231,6 +262,7 @@ async function runRpc(args) {
     const view = call.value;
     const live = view.docs?.["pi.live"];
     const usage = view.docs?.["pi.usage"];
+    collectToolArgs(view.entries, toolArgs);
 
     if (!initialViewSeeded) {
       initialViewSeeded = true;
@@ -287,13 +319,15 @@ async function runRpc(args) {
 
     const slots = Array.isArray(live?.tools) ? live.tools : [];
     for (const slot of slots) {
-      const key = `${slot.callId}:${slot.status}:${(slot.output || "").length}`;
+      const args = toolArgs.get(slot.callId);
+      const key = `${slot.callId}:${slot.status}:${(slot.output || "").length}:${Boolean(args)}`;
       if (lastToolStates.get(slot.callId) === key) continue;
       lastToolStates.set(slot.callId, key);
       emit({
         type: "tool",
         callId: slot.callId,
         name: slot.name,
+        args: args || {},
         status: slot.status,
         output: slot.output || "",
         details: slot.details || null,
@@ -310,6 +344,7 @@ async function runRpc(args) {
           type: "tool_result",
           callId,
           name: tr?.toolName || "tool",
+          args: toolArgs.get(callId) || {},
           isError: Boolean(tr?.isError),
           output: out,
         });
@@ -325,6 +360,35 @@ async function runRpc(args) {
     }, 1000)),
   ]);
 
+  let closed = false;
+  let following = false; // a submission is being waited for
+  let leaving = false; // the turn ended with its jobs still live: their work stays, nothing more is said
+  let lastJobsJson = "[]";
+  let parkTimer = null;
+
+  async function reportJobs() {
+    if (leaving || closed) return;
+    const jobs = await liveJobs(harness);
+    const j = JSON.stringify(jobs);
+    if (j !== lastJobsJson) {
+      lastJobsJson = j;
+      emit({ type: "jobs", jobs });
+    }
+    clearTimeout(parkTimer);
+    if (jobs.some((x) => x.ask)) parkTimer = setTimeout(() => void parkIfOnlyWaiting().catch(() => {}), 200);
+  }
+
+  /** End the turn once nothing can go on without a person: no task runs, and none wakes up by itself. */
+  async function parkIfOnlyWaiting() {
+    const idle = () => { const w = harness.wake(); return !w.active && w.at === undefined; };
+    if (leaving || closed || !following || !idle()) return;
+    const jobs = await liveJobs(harness);
+    if (leaving || closed || !idle() || !jobs.some((x) => x.ask)) return;
+    leaving = true;
+    emit({ type: "parked", jobs });
+    emit({ type: "done", status: "parked", exit_code: 0 });
+  }
+
   const graphWatch = await harness.watchTaskGraph(ctx);
   let lastGraphJson = "";
   graphWatch.start(async (call) => {
@@ -338,45 +402,93 @@ async function runRpc(args) {
     if (j !== lastGraphJson) {
       lastGraphJson = j;
       emit({ type: "task_graph", tasks: summary });
+      await reportJobs();
     }
   });
 
   emit({ type: "ready", conversationId: root.id, dbPath });
 
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  let activeSubmission = null;
   let cmdChain = Promise.resolve();
-  let closed = false;
+  let aborting = false;
+  let shuttingDown = null;
 
-  async function shutdown(fromSignal = false) {
-    if (closed) return;
-    closed = true;
-    try {
-      if (fromSignal) await root.abort(ctx);
-    } catch {}
-    try {
-      rl.close();
-    } catch {}
-    try {
-      await viewWatch.stop();
-    } catch {}
-    try {
-      await graphWatch.stop();
-    } catch {}
-    try {
-      await harness.close(ctx);
-    } catch {}
-    chmodPrivateSqlite(dbPath);
+  function shutdown(abort = false) {
+    shuttingDown ??= (async () => {
+      closed = true;
+      clearTimeout(parkTimer);
+      try {
+        if (abort) await root.abort(ctx);
+      } catch {}
+      try {
+        rl.close();
+      } catch {}
+      try {
+        await viewWatch.stop();
+      } catch {}
+      try {
+        await graphWatch.stop();
+      } catch {}
+      try {
+        await harness.close(ctx);
+      } catch {}
+      try {
+        await shutdownOptionalProviders();
+      } catch {}
+      chmodPrivateSqlite(dbPath);
+    })();
+    return shuttingDown;
   }
 
-  const onSigTerm = () => {
-    void shutdown(true).finally(() => process.exit(143));
+  // Killed without being told to stop (the machine shuts down): live jobs stay in the database and go on later.
+  const onSignal = async (code) => {
+    const keep = leaving || (!aborting && (await liveJobs(harness).catch(() => [])).length > 0);
+    await shutdown(!keep).finally(() => process.exit(code));
   };
-  const onSigInt = () => {
-    void shutdown(true).finally(() => process.exit(130));
-  };
+  const onSigTerm = () => void onSignal(143);
+  const onSigInt = () => void onSignal(130);
   process.once("SIGTERM", onSigTerm);
   process.once("SIGINT", onSigInt);
+
+  /** Wait for a submission and report how it ended. */
+  function follow(sub) {
+    following = true;
+    sub.wait(ctx).then(async (settled) => {
+      if (leaving) return;
+      if (settled.status === "done" && settled.type === "input") {
+        const ans = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), ctx);
+        const finalParts = extractTextFromMessage(ans?.model?.[0]);
+        if (finalParts.text) {
+          if (finalParts.text.startsWith(lastText)) {
+            const rem = finalParts.text.slice(lastText.length);
+            if (rem) {
+              emit({ type: "delta", text: (needParagraphSep ? "\n\n" : "") + rem });
+              needParagraphSep = false;
+              emittedAnyText = true;
+            }
+          } else {
+            emit({ type: "delta", text: (emittedAnyText ? "\n\n" : "") + finalParts.text });
+            needParagraphSep = false;
+            emittedAnyText = true;
+          }
+          lastText = finalParts.text;
+        }
+        emit({ type: "done", status: "done", exit_code: 0 });
+      } else {
+        const reason = settled.reason || settled.status || "unanswered";
+        const detail = settled.detail || "";
+        if (reason !== "aborted") {
+          emit({ type: "error", text: detail ? `${reason}: ${detail}` : String(reason) });
+        }
+        emit({ type: "done", status: String(reason), exit_code: reason === "aborted" ? 130 : 1 });
+      }
+    }).catch((err) => {
+      if (leaving) return;
+      emit({ type: "error", text: String(err?.message || err) });
+      emit({ type: "done", status: "error", exit_code: 1 });
+    }).finally(() => { following = false; });
+    void reportJobs().catch(() => {}); // a resumed run may be waiting already, with no change to come
+  }
 
   async function handleCommand(rawLine) {
     const line = rawLine.trim();
@@ -401,6 +513,8 @@ async function runRpc(args) {
         if (typeof cmd.systemPrompt === "string" && cmd.systemPrompt.trim()) {
           agentChange.instructions = cmd.systemPrompt;
         }
+        // The user went on without answering: what waited for them ends first, or this message would wait behind it.
+        if (cmd.dropJobs) await root.abort(ctx);
         if (Object.keys(agentChange).length > 0) {
           await root.configure(agentChange, ctx);
         }
@@ -416,40 +530,7 @@ async function runRpc(args) {
           ...(cmd.requestId ? { requestId: String(cmd.requestId) } : {}),
           whenBusy: "followUp",
         }, ctx);
-        activeSubmission = sub;
-        sub.wait(ctx).then(async (settled) => {
-          if (settled.status === "done" && settled.type === "input") {
-            const ans = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), ctx);
-            const finalParts = extractTextFromMessage(ans?.model?.[0]);
-            if (finalParts.text) {
-              if (finalParts.text.startsWith(lastText)) {
-                const rem = finalParts.text.slice(lastText.length);
-                if (rem) {
-                  emit({ type: "delta", text: (needParagraphSep ? "\n\n" : "") + rem });
-                  needParagraphSep = false;
-                  emittedAnyText = true;
-                }
-              } else {
-                emit({ type: "delta", text: (emittedAnyText ? "\n\n" : "") + finalParts.text });
-                needParagraphSep = false;
-                emittedAnyText = true;
-              }
-              lastText = finalParts.text;
-            }
-            emit({ type: "done", status: "done", exit_code: 0 });
-          } else {
-            const reason = settled.reason || settled.status || "unanswered";
-            const detail = settled.detail || "";
-            if (reason !== "aborted") {
-              emit({ type: "error", text: detail ? `${reason}: ${detail}` : String(reason) });
-            }
-            emit({ type: "done", status: String(reason), exit_code: reason === "aborted" ? 130 : 1 });
-          }
-          if (activeSubmission === sub) activeSubmission = null;
-        }).catch((err) => {
-          emit({ type: "error", text: String(err?.message || err) });
-          emit({ type: "done", status: "error", exit_code: 1 });
-        });
+        follow(sub);
       } else if (cmd.type === "steer") {
         await root.submit({
           type: "input",
@@ -457,18 +538,33 @@ async function runRpc(args) {
           whenBusy: "steer",
         }, ctx);
         emit({ type: "steered" });
-      } else if (cmd.type === "signal") {
-        const res = await harness.commit(
-          (tx) => tx.signal(
-            Number(cmd.taskId),
-            KbWorkflowSignal,
-            String(cmd.key || "approval"),
-            { value: String(cmd.value ?? ""), by: String(cmd.by || "user") },
-          ),
-          ctx,
-        );
-        emit({ type: "signaled", taskId: cmd.taskId, key: cmd.key, result: res });
+      } else if (cmd.type === "answer") {
+        await answerJob(harness, cmd);
+        emit({ type: "answered", taskId: cmd.taskId });
+      } else if (cmd.type === "cancel_job") {
+        await harness.abortTask(Number(cmd.taskId), ctx);
+      } else if (cmd.type === "resume") {
+        // Carry on the run an earlier process left, first with the person's answer when there is one.
+        const { submissions } = await harness.inspect(ctx);
+        const open = submissions.filter((x) => x.type === "input").at(-1);
+        const sub = open && await harness.submission(open.id, ctx);
+        if (!sub) throw new Error("Nothing is waiting to go on in this chat.");
+        if (cmd.answer) await answerJob(harness, cmd.answer);
+        if (cmd.cancelJob) await harness.abortTask(Number(cmd.cancelJob), ctx);
+        follow(sub);
+      } else if (cmd.type === "detach") {
+        // The harness restarts: keep durable jobs for the next start; a turn without any is stopped as usual.
+        if ((await liveJobs(harness)).length) {
+          leaving = true;
+          emit({ type: "done", status: "detached", exit_code: 0 });
+          rl.close();
+        } else {
+          aborting = true;
+          await root.abort(ctx);
+          emit({ type: "aborted" });
+        }
       } else if (cmd.type === "abort") {
+        aborting = true;
         await root.abort(ctx);
         emit({ type: "aborted" });
       } else if (cmd.type === "close") {
@@ -476,6 +572,7 @@ async function runRpc(args) {
       }
     } catch (err) {
       emit({ type: "error", text: String(err?.message || err) });
+      if (cmd.type === "resume") emit({ type: "done", status: "error", exit_code: 1 });
     }
   }
 
@@ -494,13 +591,16 @@ async function runRpc(args) {
 
 const args = parseArgs(process.argv.slice(2));
 if (args["list-models"]) {
-  const info = await discoverModelsAndAuth();
+  const info = await discoverModelsAndAuthClean();
   process.stdout.write(JSON.stringify(info) + "\n");
+} else if (args["gemini-app-quota"]) {
+  const quota = await probeGeminiAppQuota();
+  process.stdout.write(JSON.stringify(quota) + "\n");
 } else if (args["run-task"]) {
   await runTaskCli(args);
 } else if (args.rpc) {
   await runRpc(args);
 } else {
-  process.stderr.write("Usage: runner.mjs --list-models | --rpc [--db PATH] [--cwd DIR] [--mode auto|edit|plan] | --run-task NAME [--input JSON]\n");
+  process.stderr.write("Usage: runner.mjs --list-models | --gemini-app-quota | --rpc [--db PATH] [--cwd DIR] [--mode auto|edit|plan] | --run-task NAME [--input JSON]\n");
   process.exit(2);
 }

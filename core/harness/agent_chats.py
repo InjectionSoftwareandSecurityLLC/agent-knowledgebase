@@ -58,6 +58,7 @@ class LiveControl:
         self._items: asyncio.Queue[dict] = asyncio.Queue()
         self.closed = False
         self.ready = False  # set by an adapter that reads it
+        self.detach = False  # stopping for a restart: an adapter with durable jobs leaves them for the next start
 
     def put(self, item: dict) -> bool:
         if self.closed or not self.ready:

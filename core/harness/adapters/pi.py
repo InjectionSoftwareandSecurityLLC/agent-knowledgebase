@@ -21,10 +21,12 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from ..config import ensure_private_dir
+from ..quota import EFFORT_LABELS
 from .base import (
     CLAIMS_SCRIPT,
     KB_CLI_SCRIPT,
     MAX_STEP_OUTPUT,
+    MODEL_EFFORT_LEVELS,
     STREAM_LIMIT,
     TOOL_GUARD_SCRIPT,
     _clip,
@@ -36,6 +38,7 @@ from .base import (
     build_effective_prompt,
     drain_stderr,
     safe_cli_token,
+    split_model_effort,
     tool_result_text,
     tool_step,
     watch_cancel_with_kill,
@@ -416,7 +419,8 @@ def _build_copilot_quota(agent_dir: Path, models: list[dict]) -> tuple[list[dict
         if not full_id.startswith("github-copilot/"):
             continue
         short_id = full_id.split("/", 1)[1]
-        is_prem = has_prem_bucket and chat_unlimited and _is_copilot_premium_model(short_id)
+        base_short_id, _effort = split_model_effort(short_id)
+        is_prem = has_prem_bucket and chat_unlimited and _is_copilot_premium_model(base_short_id)
         if is_prem:
             model_quota[full_id] = {
                 "group": "Pi · github-copilot (premium)",
@@ -462,9 +466,9 @@ def _pi_auth_types(agent_dir: Path) -> dict[str, str]:
         return {}
 
 
-def _parse_pi_list_models(output: str) -> list[tuple[str, str]]:
+def _parse_pi_list_models(output: str) -> list[tuple[str, str, bool]]:
     """Parse `pi --list-models` rows: provider, model, context, max-out, thinking, images."""
-    rows: list[tuple[str, str]] = []
+    rows: list[tuple[str, str, bool]] = []
     for raw in output.splitlines():
         parts = raw.split()
         if len(parts) < 2:
@@ -474,7 +478,8 @@ def _parse_pi_list_models(output: str) -> list[tuple[str, str]]:
             continue
         if prov.startswith("-") or not prov or not mid:
             continue
-        rows.append((prov, mid))
+        thinking = len(parts) >= 5 and parts[4].lower() == "yes"
+        rows.append((prov, mid, thinking))
     return rows
 
 
@@ -489,11 +494,20 @@ def _discover_pi_models(binary: str | None = None) -> list[dict]:
 
     models: list[dict] = []
     seen: set[str] = set()
+    thinking_ids: set[str] = set()
 
-    def add(full_id: str, label: str | None = None) -> None:
-        if full_id and full_id not in seen:
-            seen.add(full_id)
-            models.append({"id": full_id, "label": label or full_id})
+    def short_from_id(full_id: str) -> str:
+        return full_id.split("/", 1)[-1]
+
+    def add(full_id: str, label: str | None = None, short_label: str | None = None) -> None:
+        base_id, _effort = split_model_effort(full_id)
+        if base_id and base_id not in seen:
+            seen.add(base_id)
+            models.append({
+                "id": base_id,
+                "label": label or base_id,
+                "short_label": short_label or short_from_id(base_id),
+            })
 
     configured_providers: set[str] = set()
     settings_p = agent_dir / "settings.json"
@@ -529,7 +543,8 @@ def _discover_pi_models(binary: str | None = None) -> list[dict]:
                     mid = entry.get("id")
                     if mid:
                         full = f"{prov}/{mid}"
-                        add(full, entry.get("name") or full)
+                        name = entry.get("name")
+                        add(full, name or full, name or mid)
         except Exception:
             pass
 
@@ -546,12 +561,15 @@ def _discover_pi_models(binary: str | None = None) -> list[dict]:
             r = subprocess.run([binary, "--list-models"], capture_output=True, text=True, timeout=15)
             listing = r.stdout if r.stdout.strip() else r.stderr
             if r.returncode == 0 and listing.strip():
-                for prov, mid in _parse_pi_list_models(listing):
+                for prov, mid, thinking in _parse_pi_list_models(listing):
                     if prov not in auth_providers:
                         continue
                     if prov == "github-copilot" and live_copilot is not None and mid not in live_copilot:
                         continue
-                    add(f"{prov}/{mid}")
+                    full_id = f"{prov}/{mid}"
+                    if thinking:
+                        thinking_ids.add(full_id)
+                    add(full_id, full_id, mid)
         except Exception:
             pass
 
@@ -564,16 +582,36 @@ def _discover_pi_models(binary: str | None = None) -> list[dict]:
         ]
         seen = {m["id"] for m in models}
         for mid in sorted(live_copilot):
-            add(f"github-copilot/{mid}")
+            add(f"github-copilot/{mid}", f"github-copilot/{mid}", mid)
 
     if unavailable:
         models = [m for m in models if m["id"] not in unavailable]
 
     if not models:
-        models = list(FALLBACK_MODELS)
+        models = [dict(m) for m in FALLBACK_MODELS]
+
+    with_efforts: list[dict] = []
+    for m in models:
+        with_efforts.append(m)
+        if m["id"] not in thinking_ids:
+            continue
+        base_id = m["id"]
+        base_short = m.get("short_label") or short_from_id(base_id)
+        base_label = m.get("label") or base_id
+        for level in MODEL_EFFORT_LEVELS:
+            variant_id = f"{base_id}-{level}"
+            if variant_id in unavailable:
+                continue
+            el = EFFORT_LABELS.get(level, level.title())
+            with_efforts.append({
+                "id": variant_id,
+                "label": f"{base_label} ({el})",
+                "short_label": f"{base_short} ({el})",
+                "effort": level,
+            })
+    models = with_efforts
     _PI_MODELS_CACHE.update({"key": cache_key, "ts": now, "models": list(models)})
     return models
-
 
 class PiAdapter(BaseAdapter):
     id = "pi"
@@ -701,13 +739,16 @@ class PiAdapter(BaseAdapter):
             session_arg = str(sess_dir / f"{fname}.jsonl")
 
         cmd = [binary, "--mode", "rpc", "--session-dir", str(sess_dir), "--session", session_arg]
-        if req.model:
-            model_tok = safe_cli_token(req.model, "model")
+        base_model, effort = split_model_effort(req.model or "")
+        if base_model:
+            model_tok = safe_cli_token(base_model, "model")
             if "/" in model_tok:
                 prov, mid = model_tok.split("/", 1)
                 cmd.extend(["--provider", safe_cli_token(prov, "provider"), "--model", safe_cli_token(mid, "model")])
             else:
                 cmd.extend(["--model", model_tok])
+        if effort:
+            cmd.extend(["--thinking", safe_cli_token(effort, "thinking")])
 
         if req.mode == "plan":
             cmd.extend(["--tools", "read,grep,find,ls"])

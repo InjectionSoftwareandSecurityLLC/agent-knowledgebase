@@ -47,7 +47,7 @@ from pathlib import Path
 import websockets
 
 from .auth import hash_password
-from .config import HarnessConfig
+from .config import AUTO_ENABLE_ON_DETECT, HarnessConfig
 
 HERE = Path(__file__).resolve().parent
 STEPS_DIR = HERE / "ui_checks"
@@ -102,7 +102,22 @@ class CDP:
         self.pending: dict[int, asyncio.Future] = {}
         self.errors: list[str] = []
         self.loaded = asyncio.Event()
+        self.dialog: bool | None = None  # answer alert/confirm/prompt boxes: accept or dismiss; None leaves them open
         self.reader = asyncio.create_task(self._read())
+
+    @classmethod
+    async def connect(cls, port: int) -> "CDP":
+        """The open page of the Chrome that listens on this port. `close()` it at the end."""
+        raw = await asyncio.to_thread(lambda: urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=5).read())
+        page = next(t for t in json.loads(raw) if t.get("type") == "page")
+        cdp = cls(await websockets.connect(page["webSocketDebuggerUrl"], max_size=64 * 1024 * 1024))
+        for dom in ("Page", "Runtime", "Log"):
+            await cdp.send(f"{dom}.enable")
+        return cdp
+
+    async def close(self) -> None:
+        self.reader.cancel()
+        await self.ws.close()
 
     async def _read(self):
         async for raw in self.ws:
@@ -121,6 +136,8 @@ class CDP:
                 self.errors.append(f"log: {e.get('text', '')} {e.get('url', '')}".strip())
             elif method == "Page.loadEventFired":
                 self.loaded.set()
+            elif method == "Page.javascriptDialogOpening" and self.dialog is not None:
+                self.answering = asyncio.create_task(self.send("Page.handleJavaScriptDialog", accept=self.dialog))
 
     async def send(self, method: str, **params):
         i = next(self.ids)
@@ -171,6 +188,8 @@ def make_config(cfg_dir: Path, password: str) -> None:
     ad["auto_select"] = False
     ad["default_adapter"] = "claude"
     ad["enabled"] = ["claude", "opencode"]  # opencode: the quota stand-in in zquota.json
+    # Already offered, so none is switched on when it's detected: chats would move to it, a real model, off the stand-ins.
+    ad["auto_enabled"] = list(AUTO_ENABLE_ON_DETECT)
     mt = cfg.data.setdefault("maintenance", {})
     mt["overload_retry_delays"] = [1, 1, 1]  # zzbusy.json: retries in seconds, not 10/30/60
     mt["limit_recovery_poll"] = False  # no background pings against the stand-in CLIs
@@ -210,9 +229,12 @@ async def run_form(form: str, steps: list, base: str, password: str, chrome: str
                 await cdp.goto(base + "/")
                 await cdp.wait_js(BOOTED_JS, 30)
 
+            async def touch():
+                if form == "phone":  # a real user has touched the screen; until then the app may move to Voice
+                    await cdp.js("document.dispatchEvent(new Event('pointerdown')), true")
+
             await login_and_boot()
-            if form == "phone":  # a real user has touched the screen; until then the app may move to Voice
-                await cdp.js("document.dispatchEvent(new Event('pointerdown')), true")
+            await touch()
             print(f"[{form}] booted {metrics['width']}x{metrics['height']}")
             for n, step in enumerate(steps, 1):
                 if step.get("only") and step["only"] != form:
@@ -242,6 +264,7 @@ async def run_form(form: str, steps: list, base: str, password: str, chrome: str
                     elif "reload" in step:
                         await cdp.goto(base + "/")
                         await cdp.wait_js(BOOTED_JS, 30)
+                        await touch()
                     elif "screenshot" in step:
                         if out:
                             shot = await cdp.send("Page.captureScreenshot", format="png")
@@ -292,35 +315,165 @@ async def main_async(args) -> int:
     cfg_dir = Path(tempfile.mkdtemp(prefix="kb-ui-cfg-"))
     password = secrets.token_urlsafe(18)
     make_config(cfg_dir, password)
-    port = free_port()
-    env = dict(os.environ, KB_HARNESS_CONFIG_DIR=str(cfg_dir),
-               CLAUDE_CONFIG_DIR=str(cfg_dir / "claude"))  # where the stand-in CLI keeps its subagents' chats
+    env = dict(
+        os.environ,
+        KB_HARNESS_CONFIG_DIR=str(cfg_dir),
+        CLAUDE_CONFIG_DIR=str(cfg_dir / "claude"),  # where the stand-in CLI keeps its subagents' chats
+        KB_CLAUDE_MODEL_CATALOG=str(STEPS_DIR / "fixtures" / "claude_catalog.json"),
+        KB_DISK_WARN_GB="1",  # suppress low-disk banner on machines under 20 GB free
+    )
     log = open(cfg_dir / "server.log", "w")
-    server = subprocess.Popen([sys.executable, "-m", "core.harness.server", "serve", "--host", "127.0.0.1", "--port", str(port)],
-                              cwd=str(HERE.parent.parent), env=env, stdout=log, stderr=subprocess.STDOUT)
     total_p = total_f = 0
     try:
-        base = f"http://127.0.0.1:{port}"
-        wait_http(base + "/api/auth/status", 30)
         for form in forms:
-            p, f = await run_form(form, steps, base, password, chrome, out)
-            total_p += p
-            total_f += f
+            # Each form gets a fresh server process (same DB) so runtime cooldowns and
+            # quota probes from the desktop run cannot leak into the phone checks.
+            try:
+                (cfg_dir / "quota_state.json").unlink()
+            except FileNotFoundError:
+                pass
+            port = free_port()
+            server = subprocess.Popen([sys.executable, "-m", "core.harness.server", "serve", "--host", "127.0.0.1", "--port", str(port)],
+                                      cwd=str(HERE.parent.parent), env=env, stdout=log, stderr=subprocess.STDOUT)
+            try:
+                base = f"http://127.0.0.1:{port}"
+                wait_http(base + "/api/auth/status", 30)
+                p, f = await run_form(form, steps, base, password, chrome, out)
+                total_p += p
+                total_f += f
+            finally:
+                server.terminate()
+                try:
+                    server.wait(10)
+                except subprocess.TimeoutExpired:
+                    server.kill()
     except Exception as exc:
         total_f += 1
         print(f"ui_check: {exc}")
         log.flush()
         print("--- server log (tail) ---\n" + "".join((cfg_dir / "server.log").read_text().splitlines(True)[-30:]))
     finally:
-        server.terminate()
-        try:
-            server.wait(10)
-        except subprocess.TimeoutExpired:
-            server.kill()
         log.close()
         shutil.rmtree(cfg_dir, ignore_errors=True)
     print(f"\n{total_p} passed, {total_f} failed")
     return 0 if total_f == 0 else 1
+
+
+async def _run_with_rev(rev: str, args) -> int:
+    """Check out *rev* in a temporary worktree and run the checks there."""
+    import subprocess as sp
+    wt = Path(tempfile.mkdtemp(prefix="kb-ui-rev-"))
+    try:
+        sp.run(["git", "worktree", "add", "--detach", str(wt), rev],
+               cwd=str(HERE.parent.parent), check=True, capture_output=True)
+        # Run ui_check in the worktree (it needs to be cwd so the server finds its code).
+        cmd = [sys.executable, "-m", "core.harness.ui_check"]
+        if args.steps:
+            cmd.append(args.steps)
+        if args.phone:
+            cmd.append("--phone")
+        elif args.desktop:
+            cmd.append("--desktop")
+        if args.out:
+            cmd.extend(["--out", args.out])
+        if args.chrome:
+            cmd.extend(["--chrome", args.chrome])
+        if getattr(args, "jobs", None) and args.jobs > 1:
+            cmd.extend(["--jobs", str(args.jobs)])
+        if getattr(args, "repeat", None) and args.repeat > 1:
+            cmd.extend(["--repeat", str(args.repeat)])
+        r = sp.run(cmd, cwd=str(wt))
+        return r.returncode
+    finally:
+        sp.run(["git", "worktree", "remove", "--force", str(wt)],
+               cwd=str(HERE.parent.parent), capture_output=True)
+        shutil.rmtree(wt, ignore_errors=True)
+
+
+async def _run_parallel(files: list[Path], args, jobs: int) -> int:
+    """Run step files *jobs* at a time, slowest first."""
+    chrome = find_chrome(args.chrome)
+    out = Path(args.out).resolve() if args.out else None
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+    forms = ["phone"] if args.phone else ["desktop"] if args.desktop else ["desktop", "phone"]
+    results: dict[str, tuple[int, int, float]] = {}  # file -> (pass, fail, seconds)
+
+    async def _run_one(step_file: Path) -> None:
+        steps = json.loads(step_file.read_text())
+        cfg_dir = Path(tempfile.mkdtemp(prefix="kb-ui-cfg-"))
+        password = secrets.token_urlsafe(18)
+        make_config(cfg_dir, password)
+        env = dict(
+            os.environ,
+            KB_HARNESS_CONFIG_DIR=str(cfg_dir),
+            CLAUDE_CONFIG_DIR=str(cfg_dir / "claude"),
+            KB_CLAUDE_MODEL_CATALOG=str(STEPS_DIR / "fixtures" / "claude_catalog.json"),
+            KB_DISK_WARN_GB="1",
+        )
+        t0 = __import__("time").monotonic()
+        fp = ft = 0
+        log = open(cfg_dir / "server.log", "w")
+        try:
+            for form in forms:
+                try:
+                    (cfg_dir / "quota_state.json").unlink()
+                except FileNotFoundError:
+                    pass
+                port = free_port()
+                server = subprocess.Popen(
+                    [sys.executable, "-m", "core.harness.server", "serve", "--host", "127.0.0.1", "--port", str(port)],
+                    cwd=str(HERE.parent.parent), env=env, stdout=log, stderr=subprocess.STDOUT)
+                try:
+                    base = f"http://127.0.0.1:{port}"
+                    wait_http(base + "/api/auth/status", 30)
+                    p, f = await run_form(form, steps, base, password, chrome, out)
+                    fp += p
+                    ft += f
+                finally:
+                    server.terminate()
+                    try:
+                        server.wait(10)
+                    except subprocess.TimeoutExpired:
+                        server.kill()
+        except Exception as exc:
+            ft += 1
+            print(f"  {step_file.name}: {exc}")
+        finally:
+            log.close()
+            shutil.rmtree(cfg_dir, ignore_errors=True)
+        elapsed = __import__("time").monotonic() - t0
+        results[step_file.name] = (fp, ft, elapsed)
+
+    sem = asyncio.Semaphore(jobs)
+
+    async def _bounded(sf: Path) -> None:
+        async with sem:
+            await _run_one(sf)
+
+    await asyncio.gather(*[_bounded(f) for f in files])
+    total_p = total_f = 0
+    for name, (p, f, secs) in sorted(results.items(), key=lambda kv: -kv[1][2]):
+        total_p += p
+        total_f += f
+        status = "OK" if f == 0 else f"{f} FAIL"
+        print(f"  {name:30s} {p:3d} passed  {status:>8s}  {secs:.1f}s")
+    print(f"\n{total_p} passed, {total_f} failed")
+    return 0 if total_f == 0 else 1
+
+
+async def _run_repeat(args, repeat: int) -> int:
+    """Run the same checks *repeat* times and report flaky ones."""
+    runs: list[int] = []
+    for i in range(1, repeat + 1):
+        print(f"\n=== Run {i}/{repeat} ===")
+        rc = await main_async(args)
+        runs.append(rc)
+    passes = sum(1 for r in runs if r == 0)
+    print(f"\n=== Repeat summary: {passes}/{repeat} clean runs ===")
+    if passes < repeat:
+        print(f"Flaky: failed in {repeat - passes} of {repeat} runs.")
+    return 0 if passes == repeat else 1
 
 
 def main() -> None:
@@ -331,7 +484,19 @@ def main() -> None:
     g.add_argument("--desktop", action="store_true", help="desktop only")
     ap.add_argument("--out", help="directory for screenshots")
     ap.add_argument("--chrome", help="path to Chrome/Chromium")
-    sys.exit(asyncio.run(main_async(ap.parse_args())))
+    ap.add_argument("--jobs", type=int, default=1, help="run step files N at a time (each gets its own server)")
+    ap.add_argument("--repeat", type=int, default=1, help="run N times and report flaky checks")
+    ap.add_argument("--rev", default=None, help="git revision to test in a temporary worktree")
+    args = ap.parse_args()
+    if args.rev:
+        sys.exit(asyncio.run(_run_with_rev(args.rev, args)))
+    if args.repeat > 1:
+        sys.exit(asyncio.run(_run_repeat(args, args.repeat)))
+    if args.jobs > 1 and not args.steps:
+        files = sorted(STEPS_DIR.glob("*.json"), key=lambda p: (p.name != "smoke.json", p.name))
+        if len(files) > 1:
+            sys.exit(asyncio.run(_run_parallel(files, args, args.jobs)))
+    sys.exit(asyncio.run(main_async(args)))
 
 
 if __name__ == "__main__":

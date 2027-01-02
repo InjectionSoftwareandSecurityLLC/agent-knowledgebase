@@ -1,0 +1,111 @@
+[
+ {
+  "name": "models: back to Chat",
+  "eval": "(KBDock.applyPreset('Chat'), KBDock.isVisible('chat'))",
+  "expect": true
+ },
+ {
+  "name": "models: open the model picker from the composer hotbar",
+  "eval": "(document.getElementById('composer-model-btn').click(), !document.getElementById('model-sheet').classList.contains('hidden'))",
+  "expect": true
+ },
+ {
+  "name": "models: Opus 5.5 offers Low through Max effort chips",
+  "wait": "(() => { const card = [...document.querySelectorAll('#model-catalog-grid .catalog-card')].find(c => c.querySelector('.catalog-name').textContent === 'Claude Opus 5.5'); return !!card && [...card.querySelectorAll('.effort-chip')].map(b => b.textContent).join(',') === 'Low,Medium,High,XHigh,Max'; })()",
+  "timeout": 10
+ },
+ {
+  "name": "models: Fable 5.2 is listed with its usage-credits badge",
+  "eval": "(() => { const card = [...document.querySelectorAll('#model-catalog-grid .catalog-card')].find(c => c.querySelector('.catalog-name').textContent === 'Claude Fable 5.2'); if (!card) return false; const badge = card.querySelector('.catalog-badge'); return !!badge && badge.textContent === 'usage credits' && card.querySelector('.catalog-sub').textContent.includes('usage credits'); })()",
+  "expect": true
+ },
+ {
+  "name": "models: older and extra models start collapsed",
+  "eval": "(() => { const d = document.getElementById('older-models-details'); return !d.classList.contains('hidden') && !d.open && document.querySelectorAll('#model-catalog-older .catalog-card').length >= 3; })()",
+  "expect": true
+ },
+ {
+  "screenshot": "m01_sheet.png"
+ },
+ {
+  "name": "models: pick Opus 5.5 High from its effort chip",
+  "eval": "(() => { const card = [...document.querySelectorAll('#model-catalog-grid .catalog-card')].find(c => c.querySelector('.catalog-name').textContent === 'Claude Opus 5.5'); const chip = card.querySelector('.effort-chip[data-effort=\"high\"]'); chip.click(); return true; })()",
+  "expect": true
+ },
+ {
+  "name": "models: the picker follows the chip and the sheet closes",
+  "wait": "document.getElementById('model-sheet').classList.contains('hidden') && document.getElementById('ctrl-adapter').value === 'claude' && document.getElementById('ctrl-model').value === 'claude-opus-5-5-high'",
+  "timeout": 10
+ },
+ {
+  "name": "models: the hotbar pill names model and effort",
+  "wait": "document.getElementById('composer-model-label').textContent.includes('Opus 5.5 High')",
+  "timeout": 6
+ },
+ {
+  "name": "models: Fable stays out of auto-select and older models carry the overflow section",
+  "eval": "fetch('/api/quota?force=false', {credentials: 'same-origin'}).then(r => r.json()).then(j => { const f = j.catalog.find(c => c.label === 'Claude Fable 5.2'); return { fableAuto: f && f.auto_eligible, usage: f && f.usage_text, recFable: String((j.recommended || {}).model || '').includes('fable'), overflow: j.catalog.filter(c => c.section === 'overflow').map(c => c.label).sort() }; })",
+  "expect": {"fableAuto": false, "usage": "billed on usage credits", "recFable": false, "overflow": ["Claude Fable 5.1", "Claude Haiku 4.5", "Claude Opus 5", "Claude Sonnet 4.6"]}
+ },
+ {
+  "only": "phone",
+  "name": "hotbar phone: the options button stands in for the secondary pills",
+  "eval": "(() => { const b = document.getElementById('composer-actions-btn'); return !!b && getComputedStyle(b).display !== 'none' && b.getBoundingClientRect().width > 0 && [...document.querySelectorAll('.composer-pills .composer-secondary')].every(e => getComputedStyle(e).display === 'none'); })()",
+  "expect": true
+ },
+ {
+  "only": "phone",
+  "name": "hotbar phone: pills do not scroll sideways and the model label is not clipped",
+  "eval": "(() => { const p = document.querySelector('.composer-pills'), l = document.getElementById('composer-model-label'); return p.scrollWidth <= p.clientWidth + 1 && l.scrollWidth <= l.clientWidth + 1; })()",
+  "expect": true
+ },
+ {
+  "only": "desktop",
+  "name": "hotbar desktop: mode, workspace and diff stay one-click pills; the phone options button is hidden",
+  "eval": "(() => { const b = document.getElementById('composer-actions-btn'); const sec = [...document.querySelectorAll('.composer-pills .composer-secondary')]; return (!b || getComputedStyle(b).display === 'none') && sec.length === 3 && sec.every(e => getComputedStyle(e).display !== 'none'); })()",
+  "expect": true
+ },
+ {
+  "only": "desktop",
+  "name": "hotbar desktop: pills do not scroll sideways",
+  "eval": "(() => { const p = document.querySelector('.composer-pills'); return p.scrollWidth <= p.clientWidth + 1; })()",
+  "expect": true
+ },
+ {
+  "only": "desktop",
+  "screenshot": "m03_hotbar.png"
+ },
+ {
+  "only": "phone",
+  "name": "hotbar phone: options opens a compact sheet with mode, workspace and diff",
+  "eval": "(() => { document.getElementById('composer-actions-btn').click(); const m = document.getElementById('composer-actions-menu'); return !m.classList.contains('hidden') && m.querySelectorAll('.composer-menu-chip').length === 3 && document.getElementById('menu-workspace').options.length > 0 && !!document.getElementById('menu-diff-btn'); })()",
+  "expect": true
+ },
+ {
+  "only": "phone",
+  "screenshot": "m02_menu.png"
+ },
+ {
+  "only": "phone",
+  "name": "hotbar phone: All controls closes the options sheet and opens the model picker",
+  "eval": "(() => { document.getElementById('menu-all-controls-btn').click(); return !document.getElementById('model-sheet').classList.contains('hidden') && document.getElementById('composer-actions-menu').classList.contains('hidden'); })()",
+  "expect": true
+ },
+ {
+  "only": "desktop",
+  "click": "#composer-model-btn"
+ },
+ {
+  "name": "models: older models expand with their own effort chips",
+  "eval": "(() => { const d = document.getElementById('older-models-details'); d.open = true; const names = [...document.querySelectorAll('#model-catalog-older .catalog-name')].map(e => e.textContent); const haiku = [...document.querySelectorAll('#model-catalog-older .catalog-card')].find(c => c.querySelector('.catalog-name').textContent === 'Claude Haiku 4.5'); return names.includes('Claude Opus 5') && names.includes('Claude Haiku 4.5') && !!haiku && [...haiku.querySelectorAll('.effort-chip')].map(b => b.textContent).join(',') === 'Use'; })()",
+  "expect": true
+ },
+ {
+  "screenshot": "m04_sheet_older.png"
+ },
+ {
+  "name": "models: close the picker",
+  "eval": "(document.getElementById('close-sheet-btn').click(), document.getElementById('model-sheet').classList.contains('hidden'))",
+  "expect": true
+ }
+]

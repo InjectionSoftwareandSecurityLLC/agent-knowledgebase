@@ -30,6 +30,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from core.harness import scheduled_tasks  # noqa: E402
 from core.harness.capabilities import verify_parity  # noqa: E402
 from core.harness.chat_import import ALL_SOURCES, import_all_sessions  # noqa: E402
 from core.harness.config import DEFAULT_CONFIG_DIR  # noqa: E402
@@ -486,6 +487,8 @@ def _print_human(cmd: str, res: dict[str, Any]) -> None:
                 print(f"[{who}{', not read yet' if e.get('waiting') else ''}] {e.get('text') or e.get('label') or ''}")
         else:
             print(f"{res['agent']}: {res.get('detail') or 'done'}")
+    elif cmd == "schedule":
+        print(scheduled_tasks.describe(res))
     elif cmd == "delegate":
         if res.get("dry_run"):
             print(f"Delegate dry-run: {res.get('adapter')}/{res.get('model')} [combo={res.get('combo')}, source={res.get('source')}]")
@@ -710,6 +713,9 @@ def main(argv: list[str] | None = None) -> int:
     p_ag.add_argument("--chat", default="", help="Only this chat (its id).")
     p_ag.add_argument("--last", type=int, default=20, help="For `show`: how many entries (default: 20).")
 
+    p_sch = sub.add_parser("schedule", parents=[common], help="Jobs the harness runs by itself at set times: list, add, pause, resume, remove, run.")
+    scheduled_tasks.add_arguments(p_sch, common)
+
     sub.add_parser("disk", help="Disk watchdog: status, review, propose PATH... --why TEXT, pending (see disk_watchdog.py).")
     sub.add_parser("linux-test", help="Run a project's tests on x64 Arch Linux, and with --docker on a real Linux Docker daemon.")
     sub.add_parser("move", help="Move everything to another machine: list, pack, finish (see move.py).")
@@ -897,6 +903,8 @@ def main(argv: list[str] | None = None) -> int:
             res = {"ok": True, "found": forget.find(st, " ".join(args.terms), source=args.source, limit=args.limit)}
         else:
             res = {"ok": False, "error": "Give words to look for, or --remove REF."}
+    elif args.cmd == "schedule":
+        res = scheduled_tasks.command(args, SessionStore(Path(os.environ.get("KB_HARNESS_CONFIG_DIR") or DEFAULT_CONFIG_DIR) / "harness.db"))
     elif args.cmd == "filter-stats":
         res = filter_stats()
     elif args.cmd == "colab":
@@ -993,7 +1001,7 @@ def main(argv: list[str] | None = None) -> int:
                 res = {**audit, "ok": True, "check": "ok" if audit["ok"] else "attention"}
             elif args.cmb_cmd == "test":
                 reg = AdapterRegistry()
-                qm = QuotaManager(cfg.config_dir / "quota_state.json")
+                qm = QuotaManager(cfg.config_dir)
                 acfg = cfg.data.get("adapters") or {}
                 overrides = acfg.get("binary_overrides") or {}
                 detected = reg.detect_all(overrides)

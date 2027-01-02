@@ -1280,7 +1280,7 @@
     const curAdapter = $("ctrl-adapter").value;
     const curModel = $("ctrl-model").value;
     renderAdapterSelect();
-    if (curAdapter) $("ctrl-adapter").value = curAdapter;
+    if (curAdapter) setAdapterSelectValue(curAdapter);
     populateModelSelect($("ctrl-adapter").value, curModel);
     renderPresets();
     renderQuotaViews();
@@ -1475,10 +1475,28 @@
     const ad = state.adapters.find((a) => a.id === adapterId);
     const m = ad && (ad.models || []).find((x) => x.id === modelId);
     let lbl = (m && (m.short_label || m.label)) || modelId || (ad && ad.display_name) || adapterId || "Auto";
-    lbl = lbl.replace(/^google\//i, "").replace(/\s*\(default\)/i, "");
+    lbl = lbl.replace(/^[a-z0-9._-]+\//i, "").replace(/\s*\(default\)/i, "");
     lbl = lbl.replace(/^Claude\s+/i, "");
     lbl = lbl.replace(/\s*\((Low|Medium|High|XHigh|Max)\)\s*$/i, " $1");
     return lbl;
+  }
+
+  function modelPoolTag(adapterId, modelId) {
+    const aid = String(adapterId || "").toLowerCase();
+    const mid = String(modelId || "");
+    if (aid === "agy" && /gemini|orchestrator/i.test(mid)) return "Antigravity";
+    if (aid === "pi-durable" || aid === "pi") {
+      if (mid.startsWith("antigravity/")) return "Antigravity";
+      if (mid.startsWith("gemini-app/")) return "Gemini App";
+      if (mid.startsWith("google/")) return "API key";
+      if (mid.startsWith("github-copilot/")) return "Copilot";
+    }
+    return "";
+  }
+
+  function adapterDisplayLabel(adapterId) {
+    const ad = state.adapters.find((a) => a.id === adapterId);
+    return (ad && ad.display_name) || adapterId || "";
   }
 
   function renderQuotaBoardInto(containerId) {
@@ -1566,13 +1584,16 @@
     const chosen = curOpt || bestFor[efforts[0]] || opts[0];
     const harnesses = fam.harnesses || [];
     const pillAid = chosen.adapter || (fam.best && fam.best.adapter) || "";
+    const pillText = fam.pill_label || chosen.pill_label || pillAid;
+    const poolTitle = fam.pool_label || chosen.pool_label || pillText;
     const chips = efforts.map((e) => {
       const o = bestFor[e];
       if (!o) return "";
       const label = e === "default" ? "Use" : (o.effort_label || e);
       const isCur = !!curOpt && (curOpt.effort || "default") === e;
       const ost = o.status || "unknown";
-      const title = `${fam.label}${e === "default" ? "" : " · " + label} via ${o.harness || o.adapter}: ${o.usage_text || ost}`;
+      const via = o.pill_label || o.harness || o.adapter;
+      const title = `${fam.label}${e === "default" ? "" : " · " + label} via ${via}: ${o.usage_text || ost}`;
       return `<button type="button" class="effort-chip st-${escapeHtml(ost)}${isCur ? " active" : ""}" data-adapter="${escapeHtml(o.adapter)}" data-model="${escapeHtml(o.model)}" data-effort="${escapeHtml(e)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" aria-pressed="${isCur ? "true" : "false"}">${escapeHtml(label)}</button>`;
     }).join("");
     return `
@@ -1585,7 +1606,7 @@
             ${chosen.asks_first ? `<span class="catalog-badge" title="The provider may train on what it is sent. You approve it before a chat starts.">may train · asks first</span>` : ""}
           </div>
           <div class="catalog-meta">
-            <span class="catalog-harness-pill">${escapeHtml(pillAid)}</span>
+            <span class="catalog-harness-pill" title="${escapeHtml(poolTitle)}">${escapeHtml(pillText)}</span>
             <span class="catalog-tier">${escapeHtml(fam.tier || "")}</span>
           </div>
         </div>
@@ -1606,16 +1627,39 @@
     }
     const curAid = $("ctrl-adapter").value;
     const curMid = $("ctrl-model").value;
-    const main = cat.filter((f) => (f.section || "main") !== "overflow");
-    const older = cat.filter((f) => f.section === "overflow");
-    box.innerHTML = main.length
-      ? main.map((f) => catalogFamilyHtml(f, curAid, curMid)).join("")
-      : `<div class="muted small">No main models reported.</div>`;
+    const searchEl = $("model-catalog-search");
+    const query = ((searchEl && searchEl.value) || "").trim();
+    const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = (f) => {
+      if (!tokens.length) return true;
+      const hay = [
+        f.label, f.family, f.tier, f.vendor, f.status, f.billing,
+        f.adapter, f.harness, f.provider, f.pool_label, f.pill_label,
+        ...(f.harnesses || []),
+        ...(f.options || []).flatMap((o) => [
+          o.adapter, o.harness, o.provider, o.pool_label, o.pill_label,
+          o.model, o.label, o.effort, o.effort_label, o.usage_text, o.billing, o.section,
+        ]),
+      ].filter(Boolean).join(" ").toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    };
+    const main = cat.filter((f) => (f.section || "main") !== "overflow").filter(matches);
+    const older = cat.filter((f) => f.section === "overflow").filter(matches);
+    if (!main.length && !older.length) {
+      box.innerHTML = `<div class="muted small">No models match "${escapeHtml(query)}".</div>`;
+    } else {
+      box.innerHTML = main.length
+        ? main.map((f) => catalogFamilyHtml(f, curAid, curMid)).join("")
+        : `<div class="muted small">No main models reported.</div>`;
+    }
     if (olderBox) {
       olderBox.innerHTML = older.map((f) => catalogFamilyHtml(f, curAid, curMid)).join("");
       const det = $("older-models-details");
       const sum = $("older-models-summary");
-      if (det) det.classList.toggle("hidden", !older.length);
+      if (det) {
+        det.classList.toggle("hidden", !older.length);
+        if (tokens.length && older.length) det.open = true;
+      }
       if (sum) sum.textContent = `OLDER & EXTRA MODELS (${older.length})`;
     }
     [box, olderBox].filter(Boolean).forEach((grid) => {
@@ -1624,12 +1668,12 @@
           const aid = btn.dataset.adapter;
           const mid = btn.dataset.model;
           if (!aid) return;
-          $("ctrl-adapter").value = aid;
+          setAdapterSelectValue(aid);
           populateModelSelect(aid, mid);
           updateComposerPills();
           await syncCurrentSessionSettings();
           renderModelCatalog();
-          showToast(`Switched to ${shortModelLabel(aid, mid)} via ${aid}`, "ok", 2200);
+          showToast(`Switched to ${shortModelLabel(aid, mid)} via ${adapterDisplayLabel(aid)}`, "ok", 2200);
           setModelSheetOpen(false);
         };
       });
@@ -1642,7 +1686,7 @@
       const label = rec.family_label
         ? `${rec.family_label}${rec.effort_label && rec.effort_label !== "Default" ? ` (${rec.effort_label})` : ""}`
         : (rec.label || rec.model);
-      const harness = rec.harness || rec.adapter_name || rec.adapter;
+      const harness = rec.pill_label || rec.harness || rec.adapter_name || rec.adapter;
       const usage = rec.usage_text ? ` · ${rec.usage_text}` : "";
       $("auto-rec-title").textContent = `${label} via ${harness}${usage}`;
       $("auto-rec-reason").textContent = rec.reason || "";
@@ -1667,16 +1711,19 @@
     const left = status === "busy" ? "busy" : usageLeft(mq);
     const leftTitle = left && status !== "busy" ? ` · ${left.replace("5h", "5-hour window").replace("wk", "week")} left` : (left ? " · provider busy" : "");
     const shortLbl = shortModelLabel(aid, mid);
+    const poolTag = modelPoolTag(aid, mid);
+    const pillName = poolTag ? `${shortLbl} · ${poolTag}` : shortLbl;
+    const viaLabel = poolTag ? `${aid} (${poolTag})` : aid;
     // Two parts: when space is short the name is cut, never the numbers.
-    const label = `<span class="pill-name">${escapeHtml(`${isBest ? "⚡ " : ""}${shortLbl}`)}</span>`
+    const label = `<span class="pill-name">${escapeHtml(`${isBest ? "⚡ " : ""}${pillName}`)}</span>`
       + (left ? `<span class="pill-usage"> · ${escapeHtml(left)}</span>` : "");
 
     $("composer-model-label").innerHTML = label;
-    $("composer-model-btn").title = `${isBest ? "Best available · " : ""}${shortLbl} via ${aid}${leftTitle}. Tap for models, effort & usage.`;
+    $("composer-model-btn").title = `${isBest ? "Best available · " : ""}${shortLbl} via ${viaLabel}${leftTitle}. Tap for models, effort & usage.`;
     $("composer-q-dot").className = `q-dot ${status}`;
 
     $("topbar-quota-label").innerHTML = label;
-    $("topbar-quota-btn").title = `Usage & models: ${shortLbl} via ${aid}${leftTitle}`;
+    $("topbar-quota-btn").title = `Usage & models: ${shortLbl} via ${viaLabel}${leftTitle}`;
     $("topbar-quota-dot").className = `q-dot ${status}`;
 
     const modeBtn = $("composer-mode-btn");
@@ -1732,6 +1779,8 @@
     $("topbar-quota-btn").onclick = () => setModelSheetOpen(true);
     $("close-sheet-btn").onclick = () => setModelSheetOpen(false);
     $("model-sheet-backdrop").onclick = () => setModelSheetOpen(false);
+    const catSearch = $("model-catalog-search");
+    if (catSearch) catSearch.addEventListener("input", renderModelCatalog);
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && composerMenuOpen()) {
         setComposerMenuOpen(false);
@@ -1794,7 +1843,7 @@
         const res = await refreshQuotasOnly(true);
         const rec = res.recommended || state.recommended;
         if (rec) {
-          $("ctrl-adapter").value = rec.adapter;
+          setAdapterSelectValue(rec.adapter);
           populateModelSelect(rec.adapter, rec.model);
           await syncCurrentSessionSettings();
           showToast(`Switched to ${rec.label} (${rec.adapter})`, "ok", 3000);
@@ -1849,19 +1898,50 @@
     populateModelSelect(sel.value);
   }
 
+  // A chat may still name an adapter that is no longer enabled/installed. Keep it selectable
+  // (and visibly marked) instead of letting the select silently fall back to the first one.
+  function setAdapterSelectValue(adapterId) {
+    const sel = $("ctrl-adapter");
+    if (!adapterId) return;
+    if (![...sel.options].some((o) => o.value === adapterId)) {
+      const opt = document.createElement("option");
+      opt.value = adapterId;
+      opt.textContent = `${adapterId} (unavailable)`;
+      sel.appendChild(opt);
+    }
+    sel.value = adapterId;
+  }
+
   function populateModelSelect(adapterId, selectedModel = "") {
     const sel = $("ctrl-model");
     sel.innerHTML = "";
     const found = state.adapters.find((a) => a.id === adapterId);
     const models = (found && found.models) || [];
-    if (!models.length) {
+    const missing = Boolean(selectedModel) && !models.some((m) => m.id === selectedModel);
+    if (missing) {
       const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "(default model)";
+      opt.value = selectedModel;
+      opt.textContent = `⚠ ${selectedModel} (no longer available)`;
       sel.appendChild(opt);
+    }
+    if (!models.length) {
+      if (!missing) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "(default model)";
+        sel.appendChild(opt);
+      }
       return;
     }
-    for (const m of models) {
+    const filterEl = $("ctrl-model-filter");
+    const tokens = ((filterEl && filterEl.value) || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = (m) => {
+      if (!tokens.length) return true;
+      const hay = `${m.id || ""} ${m.label || ""} ${m.short_label || ""} ${m.effort || ""}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    };
+    const shown = models.filter((m) => matches(m) || (selectedModel && m.id === selectedModel));
+    for (const m of shown) {
       const opt = document.createElement("option");
       opt.value = m.id;
       const mq = getModelQuota(adapterId, m.id);
@@ -1878,8 +1958,15 @@
       opt.textContent = `${m.label || m.id || "(default)"}${suffix}`;
       sel.appendChild(opt);
     }
+    if (!shown.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "(no matching models)";
+      sel.appendChild(opt);
+      return;
+    }
     if (selectedModel) sel.value = selectedModel;
-    if (!sel.value && models.length) sel.value = models[0].id;
+    if (!sel.value && shown.length) sel.value = shown[0].id;
   }
 
   function renderPresets() {
@@ -1892,7 +1979,7 @@
       btn.title = p.description;
       btn.textContent = p.label;
       btn.onclick = async () => {
-        $("ctrl-adapter").value = p.adapter;
+        setAdapterSelectValue(p.adapter);
         populateModelSelect(p.adapter, p.model);
         await syncCurrentSessionSettings();
         showToast(`Preset: ${p.label} → ${p.model || p.adapter}`, "ok", 2200);
@@ -1934,10 +2021,11 @@
       const isQuotaPaused = s.status === "paused_quota" || state.resumeQueue.some((r) => r.session_id === s.id && r.status === "waiting");
       const statusTag = isQuotaPaused
         ? ` <span class="sess-badge-quota">⏱ auto-resume</span>`
+        : s.status === "waiting_approval" ? ` <span class="sess-badge-quota">needs your answer</span>`
         : (s.status !== "idle" ? ` · ${escapeHtml(s.status)}` : "");
       btn.innerHTML = `
         <div class="sess-title"><span class="sess-theme-dot" aria-hidden="true"></span><span class="sess-title-text">${escapeHtml(s.title)}</span></div>
-        <div class="sess-sub"><span>${escapeHtml(s.adapter)}${s.model ? "/" + escapeHtml(s.model.split("/").pop()) : ""}${statusTag}</span><span>${escapeHtml(s.workspace_id)}</span></div>
+        <div class="sess-sub"><span>${escapeHtml(adapterDisplayLabel(s.adapter))}${s.model ? "/" + escapeHtml(shortModelLabel(s.adapter, s.model)) : ""}${statusTag}</span><span>${escapeHtml(s.workspace_id)}</span></div>
       `;
       const dot = btn.querySelector(".sess-theme-dot");
       if (dot) {
@@ -2043,7 +2131,7 @@
     const s = data.session;
     if (window.KBTheme) window.KBTheme.setSessionTheme(s.theme || "core");
     $("ctrl-workspace").value = s.workspace_id;
-    $("ctrl-adapter").value = s.adapter;
+    setAdapterSelectValue(s.adapter);
     populateModelSelect(s.adapter, s.model);
     $("ctrl-mode").value = s.mode;
     $("ctrl-scope").value = s.write_scope || "";
@@ -2322,10 +2410,13 @@
         ? `<details class="thinking"><summary>Thinking</summary><pre>${escapeHtml(meta.thinking)}</pre></details>`
         : "";
       const name = agentDisplayName() || "HERMES";
-      const modelTag = meta.adapter ? `${meta.adapter}${meta.model ? " / " + meta.model : ""}` : "";
+      const modelTag = meta.adapter
+        ? `${adapterDisplayLabel(meta.adapter)}${meta.model ? " / " + shortModelLabel(meta.adapter, meta.model) : ""}`
+        : "";
+      const modelTagTitle = meta.adapter ? `${meta.adapter}${meta.model ? " / " + meta.model : ""}` : "";
       el.innerHTML = `
         <div class="msg-head">
-          <span class="msg-author">${escapeHtml(name.toUpperCase())}${modelTag ? ` <span class="msg-model-tag">${escapeHtml(modelTag)}</span>` : ""}</span>
+          <span class="msg-author">${escapeHtml(name.toUpperCase())}${modelTag ? ` <span class="msg-model-tag" title="${escapeHtml(modelTagTitle)}">${escapeHtml(modelTag)}</span>` : ""}</span>
           <span class="msg-actions">
             <button type="button" class="msg-act-btn" data-act="retry" title="Regenerate this response">↻ Retry</button>
             <button type="button" class="msg-act-btn" data-act="fork" title="Fork chat from here">⑂ Fork</button>
@@ -2644,6 +2735,7 @@
   }
 
   function applyLiveState(live) {
+    if (window.KBJobs) window.KBJobs.render(state.currentSessionId, live && live.jobs);
     if (!live || !live.running || !live.buffer) {
       state.isStreaming = false;
       updateChat(removeInlineLiveEl, false);
@@ -2695,6 +2787,12 @@
   async function fetchMissed(sid) {
     const data = await api(`/api/sessions/${sid}`).catch(() => null);
     if (!data || state.currentSessionId !== sid) return;
+    const s = data.session;
+    if (s && (s.adapter !== $("ctrl-adapter").value || (s.model || "") !== $("ctrl-model").value)) {
+      setAdapterSelectValue(s.adapter);
+      populateModelSelect(s.adapter, s.model || "");
+      updateComposerPills();
+    }
     const shown = new Set([...$("chat-messages").querySelectorAll("[data-message-id]")].map((n) => n.dataset.messageId));
     const missed = (data.messages || []).filter((m) => m.id != null && !shown.has(String(m.id)));
     if (missed.length) updateChat(() => { missed.forEach(appendMessageEl); });
@@ -2729,7 +2827,13 @@
 
       if (ev.type === "sync") {
         applyLiveState(ev.live);
-        if (again) fetchMissed(sid);
+        if (again) {
+          // After a dropped connection (often a server restart) the page's model catalog,
+          // adapters and session settings may all be stale: refresh them before filling gaps.
+          refreshQuotasOnly(false).catch(() => {}).finally(() => {
+            if (state.currentSessionId === sid) fetchMissed(sid);
+          });
+        }
       } else if (ev.type === "user_message") {
         updateChat(() => { appendMessageEl(ev.message); });
       } else if (ev.type === "queued") {
@@ -2793,6 +2897,8 @@
         if (state.voiceReplyFor === state.currentSessionId && window.HermesVoice && window.HermesVoice.turnStep) window.HermesVoice.turnStep(step);
       } else if (ev.type === "agent") {
         if (window.KBAgents) window.KBAgents.refresh();
+      } else if (ev.type === "jobs") {
+        if (window.KBJobs) window.KBJobs.render(sid, ev.jobs);
       } else if (ev.type === "checklist") {
         state.liveBuf.checklist = (ev.data && ev.data.steps) || [];
         renderInlineLive();
@@ -2819,7 +2925,7 @@
         const i = state.sessions.findIndex((x) => x.id === ev.session.id);
         if (i >= 0) state.sessions[i] = Object.assign({}, state.sessions[i], ev.session);
         if (ev.session.id === state.currentSessionId) {
-          $("ctrl-adapter").value = ev.session.adapter;
+          setAdapterSelectValue(ev.session.adapter);
           populateModelSelect(ev.session.adapter, ev.session.model);
           if (ev.session.theme && window.KBTheme) window.KBTheme.setSessionTheme(ev.session.theme);
           updateComposerPills();
@@ -3165,6 +3271,12 @@
       await syncCurrentSessionSettings();
     };
     $("ctrl-workspace").onchange = syncCurrentSessionSettings;
+    const modelFilter = $("ctrl-model-filter");
+    if (modelFilter) {
+      modelFilter.addEventListener("input", () => {
+        populateModelSelect($("ctrl-adapter").value || "", $("ctrl-model").value || "");
+      });
+    }
     $("ctrl-model").onchange = syncCurrentSessionSettings;
     $("ctrl-mode").onchange = syncCurrentSessionSettings;
     $("ctrl-scope").onchange = syncCurrentSessionSettings;
@@ -3233,7 +3345,13 @@
           method: "POST",
           body: JSON.stringify({ prompt: text, force: wasRunning, voice: isVoice }),
         });
-        await state.sending;
+        const sent = await state.sending;
+        if (sent && sent.queued && !wasRunning) {  // a job in this chat waits for an answer first
+          state.isStreaming = false;
+          renderQueueTray(sent.queue || []);
+          updateSendButtonState();
+          showToast("This chat waits for your answer above. Your message goes out after that.", "warn", 5000);
+        }
       } catch (ex) {
         if (isVoice && window.HermesVoice) window.HermesVoice.setThinking(false);
         state.voiceReplyFor = null;
@@ -3281,12 +3399,12 @@
       return;
     }
     tray.classList.remove("hidden");
-    tray.innerHTML = `<div class="queue-head"><strong>Queued (${list.length})</strong><span class="queue-hint"> · sent when this turn ends</span></div>` +
+    tray.innerHTML = `<div class="queue-head"><strong>Queued (${list.length})</strong><span class="queue-hint"> · ${window.KBJobs && window.KBJobs.waiting() && !state.isStreaming ? "sent after your answer" : "sent when this turn ends"}</span></div>` +
       `<div class="queue-list">` + list.map((it, idx) => `
         <div class="queue-item">
           <span class="queue-text" title="${escapeHtml((it.prompt || "").slice(0, 600))}">${idx + 1}. ${escapeHtml((it.prompt || "").slice(0, 280))}</span>
           <button type="button" class="btn ghost xs q-say-btn" data-qid="${escapeHtml(it.id)}" title="Give it to the agent now, without stopping it" aria-label="Add queued message ${idx + 1} to the running turn">↳<span class="q-force-label"> Add now</span></button>
-          <button type="button" class="btn ghost xs q-force-btn" data-qid="${escapeHtml(it.id)}" title="Interrupt current turn and send now" aria-label="Send queued message ${idx + 1} now">⚡<span class="q-force-label"> Send now</span></button>
+          <button type="button" class="btn ghost xs q-force-btn" data-qid="${escapeHtml(it.id)}" title="Interrupt the current turn, or end the job that waits, and send now" aria-label="Send queued message ${idx + 1} now">⚡<span class="q-force-label"> Send now</span></button>
           <button type="button" class="btn ghost xs q-del-btn" data-qid="${escapeHtml(it.id)}" title="Remove from queue" aria-label="Remove queued message ${idx + 1}">×</button>
         </div>
       `).join("") + `</div>`;

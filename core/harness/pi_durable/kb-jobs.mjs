@@ -1,7 +1,8 @@
 // Native Pi Durable KB extension: replay-safe KB query tools + multi-phase crash-proof durable jobs
 // (`kb.gate`, `kb.workflow` with human-in-the-loop signals, `kb.delegate`, `kb.colab`).
 // Public & OSS-exportable via `share.py --oss`.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -15,7 +16,7 @@ import { arr, bool, lit, num, obj, opt, str, union } from "@earendil-works/pi-sc
 
 import { kbPython, kbRoot } from "./kb-guards.mjs";
 
-function safeTaskKey(prefix, callId) {
+export function safeTaskKey(prefix, callId) {
   const clean = String(callId || "call").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 96) || "call";
   return `${prefix}-${clean}`;
 }
@@ -28,46 +29,74 @@ function rejectLeadingDash(values, label) {
   }
 }
 
-function runKbCli(args, { positional = [], timeoutMs = 240000 } = {}) {
+// One id per process: a job that finds another one in its checkpoint was cut off by a restart.
+const INSTANCE = randomUUID();
+
+/**
+ * Run a command without blocking the event loop, so Stop, steering and approvals still get through while it works.
+ * Rejects when `signal` aborts (Stop, or the harness closing), after ending the command.
+ */
+export function runCommand(cmd, args, { cwd, timeoutMs = 240000, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason ?? new Error("aborted"));
+    const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let killTimer;
+    child.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; });
+    child.stderr.setEncoding("utf8").on("data", (d) => { stderr += d; });
+    const stop = () => {
+      child.kill("SIGTERM");
+      killTimer = setTimeout(() => child.kill("SIGKILL"), 1500);
+    };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
+    signal?.addEventListener("abort", stop, { once: true });
+    const done = (code, error) => {
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      signal?.removeEventListener("abort", stop);
+      if (signal?.aborted) return reject(signal.reason ?? new Error("aborted"));
+      if (error) stderr += String(error.message || error);
+      if (timedOut) stderr += `\nstopped after ${Math.round(timeoutMs / 1000)} s`;
+      // No exit code means it was killed or never started: never a success.
+      resolve({ exitCode: timedOut ? 124 : code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() });
+    };
+    child.on("error", (err) => done(127, err));
+    child.on("close", (code) => done(code));
+  });
+}
+
+async function runKbCli(args, { positional = [], timeoutMs = 240000, signal } = {}) {
   const root = kbRoot();
-  const py = kbPython(root);
   const cli = process.env.KB_CLI_SCRIPT || join(root, "core", "harness", "kb_cli.py");
   const fullArgs = ["-I", cli, "--kb-root", root, ...args, "--json"];
   if (positional.length > 0) {
     fullArgs.push("--", ...positional.map((v) => String(v)));
   }
-  const r = spawnSync(py, fullArgs, {
-    cwd: root,
-    encoding: "utf8",
-    timeout: timeoutMs,
-  });
-  const text = (r.stdout || "").trim() || (r.stderr || "").trim() || `kb-tool exited with status ${r.status}`;
+  const r = await runCommand(kbPython(root), fullArgs, { cwd: root, timeoutMs, signal });
+  const text = r.stdout || r.stderr || `kb-tool exited with status ${r.exitCode}`;
   let parsed = null;
   try {
     parsed = JSON.parse(text);
   } catch {
     parsed = null;
   }
-  return { exitCode: r.status ?? 0, text, parsed };
+  return { exitCode: r.exitCode, text, parsed };
 }
 
-function runPythonScript(relPath, args, { timeoutMs = 180000 } = {}) {
+async function runPythonScript(relPath, args, { timeoutMs = 180000, signal } = {}) {
   const root = kbRoot();
-  const py = kbPython(root);
   const full = join(root, relPath);
   if (!existsSync(full)) {
     return { exitCode: 0, text: `skipped: ${relPath} not present`, skipped: true };
   }
-  const r = spawnSync(py, ["-I", full, ...args], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: timeoutMs,
-  });
-  const out = [r.stdout, r.stderr].filter(Boolean).join("\n").trim();
-  return { exitCode: r.status ?? 0, text: out || `exit ${r.status ?? 0}`, skipped: false };
+  const r = await runCommand(kbPython(root), ["-I", full, ...args], { cwd: root, timeoutMs, signal });
+  const out = [r.stdout, r.stderr].filter(Boolean).join("\n");
+  return { exitCode: r.exitCode, text: out || `exit ${r.exitCode}`, skipped: false };
 }
 
-function textResult(text, isError = false, details = {}) {
+export function textResult(text, isError = false, details = {}) {
   return {
     output: [{ type: "text", text: String(text) }],
     isError: Boolean(isError),
@@ -83,8 +112,23 @@ export const KbWorkflowSignal = defineSignal({
   schema: obj({
     value: str(),
     by: opt(str()),
+    approved: opt(bool()),
+    note: opt(str()),
   }),
 });
+
+/**
+ * How a person's answer reaches a waiting job, by signal name: its token, and the signal's value made from the answer
+ * (`{ approved, note, by }`) and the `ask` in the job's checkpoint. Private extensions add theirs with
+ * `registerJobSignal`. A job that waits for a person sleeps on one such signal, without a deadline, with
+ * `ask: { signal, key, title, detail }` in its checkpoint: that is what the harness shows and answers.
+ */
+export const kbJobSignals = {
+  [KbWorkflowSignal.name]: {
+    token: KbWorkflowSignal,
+    encode: ({ approved, note, by }) => ({ value: approved ? "approved" : "declined", approved, note: note || "", by: by || "user" }),
+  },
+};
 
 // ---- Multi-phase durable tasks ----
 
@@ -109,7 +153,7 @@ export const KbGateTask = defineTask({
         return;
       }
       const res = paths.length
-        ? runPythonScript("core/skills/write_wiki/code_check.py", paths)
+        ? await runPythonScript("core/skills/write_wiki/code_check.py", paths, { signal: runtime.signal })
         : { exitCode: 0, text: "no paths given; code_check skipped", skipped: true };
       const stages = { ...task.state.checkpoint.stages, code_check: { ok: res.exitCode === 0, output: res.text.slice(-2000) } };
       if (res.exitCode !== 0) {
@@ -124,7 +168,7 @@ export const KbGateTask = defineTask({
     merge_gate: async (task, runtime, context) => {
       const paths = task.input.paths || [];
       const res = paths.length
-        ? runPythonScript("core/skills/delegate/merge_gate.py", paths)
+        ? await runPythonScript("core/skills/delegate/merge_gate.py", paths, { signal: runtime.signal })
         : { exitCode: 0, text: "no paths given; merge_gate skipped", skipped: true };
       const stages = { ...task.state.checkpoint.stages, merge_gate: { ok: res.exitCode === 0, output: res.text.slice(-2000) } };
       if (res.exitCode !== 0) {
@@ -140,7 +184,7 @@ export const KbGateTask = defineTask({
       const paths = task.input.paths || [];
       const args = task.input.fetch ? ["--fetch", ...paths] : paths;
       const res = paths.length
-        ? runPythonScript("core/skills/research/cite_review.py", args)
+        ? await runPythonScript("core/skills/research/cite_review.py", args, { signal: runtime.signal })
         : { exitCode: 0, text: "no paths given; cite_review skipped", skipped: true };
       const stages = { ...task.state.checkpoint.stages, cite_review: { ok: res.exitCode === 0, output: res.text.slice(-2000) } };
       if (res.exitCode !== 0) {
@@ -154,8 +198,8 @@ export const KbGateTask = defineTask({
     },
     integrity: async (task, runtime, context) => {
       const res = task.input.full
-        ? runPythonScript("core/skills/integrity/kb_health.py", [])
-        : runPythonScript("core/skills/integrity/integrity_check.py", []);
+        ? await runPythonScript("core/skills/integrity/kb_health.py", [], { signal: runtime.signal })
+        : await runPythonScript("core/skills/integrity/integrity_check.py", [], { signal: runtime.signal });
       const stages = { ...task.state.checkpoint.stages, integrity: { ok: res.exitCode === 0, output: res.text.slice(-2000) } };
       await runtime.commit(() => ({
         status: "terminal",
@@ -188,42 +232,41 @@ export const KbWorkflowTask = defineTask({
     run: async (task, runtime, context) => {
       const args = ["journal", "start"];
       if (task.input.requestId) args.push("--request-id", String(task.input.requestId));
-      const res = runKbCli(args, { positional: [String(task.input.workflow || "workflow")] });
+      const res = await runKbCli(args, { positional: [String(task.input.workflow || "workflow")], signal: runtime.signal });
       await runtime.commit(() => ({
         status: "terminal",
         outcome: { status: "completed", result: { ok: res.exitCode === 0, output: res.text, data: res.parsed } },
       }), context);
     },
+    // A value that came early wakes the sleep at once, so there is nothing to check first.
     wait_signal: async (task, runtime, context) => {
       const key = String(task.state.checkpoint.signalKey || "approval");
-      const existing = await runtime.readSignal(KbWorkflowSignal, key, context);
-      if (existing && existing.kind === "value") {
-        await runtime.commit(() => ({
-          status: "terminal",
-          outcome: {
-            status: "completed",
-            result: { ok: true, signal: key, value: existing.value.value, by: existing.value.by || "" },
-          },
-        }), context);
-        return;
-      }
+      const ask = {
+        signal: KbWorkflowSignal.name,
+        key,
+        title: `${task.input.workflow || "workflow"}: ${key}`.slice(0, 200),
+        detail: String(task.input.prompt || "").slice(0, 6000),
+      };
       await runtime.commit(() => ({
         status: "sleeping",
         signals: [KbWorkflowSignal.key(key)],
         ...(task.input.timeoutMs ? { until: Date.now() + Number(task.input.timeoutMs) } : {}),
-        checkpoint: { ...task.state.checkpoint, phase: "resumed" },
+        checkpoint: { ...task.state.checkpoint, phase: "resumed", ask },
       }), context);
     },
     resumed: async (task, runtime, context) => {
       const key = String(task.state.checkpoint.signalKey || "approval");
       const sig = await runtime.readSignal(KbWorkflowSignal, key, context);
-      const delivered = sig && sig.kind === "value";
+      const v = sig && sig.kind === "value" ? sig.value : null;
       await runtime.commit(() => ({
         status: "terminal",
         outcome: {
           status: "completed",
-          result: delivered
-            ? { ok: true, signal: key, value: sig.value.value, by: sig.value.by || "" }
+          result: v
+            ? {
+              ok: true, signal: key, value: v.value, by: v.by || "",
+              ...(v.approved === undefined ? {} : { approved: v.approved }), ...(v.note ? { note: v.note } : {}),
+            }
             : { ok: false, signal: key, expired: true },
         },
       }), context);
@@ -234,31 +277,50 @@ export const KbWorkflowTask = defineTask({
   },
 });
 
+const CUT_OFF = {
+  ok: false,
+  interrupted: true,
+  output: "A restart cut this off part-way, so it may have done some of its work. Check what is there before starting it again.",
+};
+
+/**
+ * Phases of a job whose command must not run twice: the start is stored first, and a run that finds another process's
+ * start says it was cut off instead of repeating the work.
+ */
+function runOnce(command) {
+  return {
+    start: async (_task, runtime, context) => {
+      await runtime.commit(() => ({ status: "running", checkpoint: { phase: "run", by: INSTANCE } }), context);
+    },
+    run: async (task, runtime, context) => {
+      let result = CUT_OFF;
+      if (task.state.checkpoint.by === INSTANCE) {
+        const { args, timeoutMs } = command(task.input);
+        const res = await runKbCli(args, { timeoutMs, signal: runtime.signal });
+        result = { ok: res.exitCode === 0, output: res.text, data: res.parsed };
+      }
+      await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result } }), context);
+    },
+  };
+}
+
 /**
  * Durable subagent delegation task (routes via kb-tool delegate so combos, guards, and cost tracking apply).
  */
 export const KbDelegateTask = defineTask({
   name: "kb.delegate",
   version: 1,
-  initial: () => ({ phase: "dispatch" }),
-  phases: {
-    dispatch: async (task, runtime, context) => {
-      const p = task.input;
-      const args = ["delegate", "--prompt", String(p.prompt || "")];
-      if (p.combo) args.push("--combo", String(p.combo));
-      if (p.adapter) args.push("--adapter", String(p.adapter));
-      if (p.model) args.push("--model", String(p.model));
-      if (p.mode) args.push("--mode", String(p.mode));
-      if (p.workspace) args.push("--workspace", String(p.workspace));
-      if (p.timeout) args.push("--timeout", String(Math.round(Number(p.timeout))));
-      const timeoutMs = (Number(p.timeout || 300) + 30) * 1000;
-      const res = runKbCli(args, { timeoutMs });
-      await runtime.commit(() => ({
-        status: "terminal",
-        outcome: { status: "completed", result: { ok: res.exitCode === 0, output: res.text, data: res.parsed } },
-      }), context);
-    },
-  },
+  initial: () => ({ phase: "start" }),
+  phases: runOnce((p) => {
+    const args = ["delegate", "--prompt", String(p.prompt || "")];
+    if (p.combo) args.push("--combo", String(p.combo));
+    if (p.adapter) args.push("--adapter", String(p.adapter));
+    if (p.model) args.push("--model", String(p.model));
+    if (p.mode) args.push("--mode", String(p.mode));
+    if (p.workspace) args.push("--workspace", String(p.workspace));
+    if (p.timeout) args.push("--timeout", String(Math.round(Number(p.timeout))));
+    return { args, timeoutMs: (Number(p.timeout || 300) + 30) * 1000 };
+  }),
   abort: async (_task, runtime, context) => {
     await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
   },
@@ -270,52 +332,37 @@ export const KbDelegateTask = defineTask({
 export const KbColabTask = defineTask({
   name: "kb.colab",
   version: 1,
-  initial: () => ({ phase: "execute" }),
-  phases: {
-    execute: async (task, runtime, context) => {
-      const p = task.input;
-      const act = String(p.action || "status");
-      const args = ["colab", act];
-      if (act === "status" && p.refresh) args.push("--refresh");
-      if ((act === "start" || act === "stop" || act === "extend" || act === "restart" || act === "reset-tunnel") && p.profile) {
-        args.push("--profile", String(p.profile));
-      }
-      if ((act === "start" || act === "extend") && p.minutes) {
-        args.push("--minutes", String(Math.round(Number(p.minutes))));
-      }
-      const res = runKbCli(args, { timeoutMs: 300000 });
-      await runtime.commit(() => ({
-        status: "terminal",
-        outcome: { status: "completed", result: { ok: res.exitCode === 0, output: res.text, data: res.parsed } },
-      }), context);
-    },
-  },
+  initial: () => ({ phase: "start" }),
+  phases: runOnce((p) => {
+    const act = String(p.action || "status");
+    const args = ["colab", act];
+    if (act === "status" && p.refresh) args.push("--refresh");
+    if (["start", "stop", "extend", "restart", "reset-tunnel"].includes(act) && p.profile) args.push("--profile", String(p.profile));
+    if (["start", "extend"].includes(act) && p.minutes) args.push("--minutes", String(Math.round(Number(p.minutes))));
+    return { args, timeoutMs: 300000 };
+  }),
   abort: async (_task, runtime, context) => {
     await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
   },
 });
 
-// Helper: execute a child durable task from inside a tool call with idempotent park/resume.
-async function runChildTask(api, context, taskDef, input, key) {
-  if (api.wake && api.checkpoint?.taskId) {
-    const outcomes = await api.outcomes([api.checkpoint.taskId], context);
-    const out = outcomes[api.checkpoint.taskId];
-    if (!out) return textResult("Child durable task produced no outcome.", true, { taskId: api.checkpoint.taskId });
-    if (out.status === "completed") {
-      const val = out.result;
-      const txt = typeof val === "string" ? val : JSON.stringify(val, null, 2);
-      const ok = !(val && typeof val === "object" && val.ok === false);
-      return textResult(txt, !ok, { taskId: api.checkpoint.taskId, outcome: out.status });
-    }
-    return textResult(`Durable task ended with status: ${out.status}`, true, { taskId: api.checkpoint.taskId, outcome: out.status });
+/**
+ * Run a job from inside a tool call: the call owns it, parks until it is done, and returns its result. `stopped` is
+ * what the agent reads when the user ended the job.
+ */
+export async function runChildTask(api, context, taskDef, input, key, stopped = "The user stopped this job") {
+  if (!api.wake) {
+    const taskId = await api.createTask(taskDef, input, { key, ownership: { kind: "task", taskId: api.taskId } }, context);
+    return { kind: "wait", on: [taskId], policy: "allSettled", checkpoint: { taskId } };
   }
-  const taskId = await api.createTask(taskDef, input, { key }, context);
-  return {
-    kind: "wait",
-    on: [taskId],
-    policy: "allSettled",
-    checkpoint: { taskId },
-  };
+  const { taskId } = api.checkpoint;
+  const { outcome } = (await api.getTask(taskId, context))?.state ?? {};
+  if (outcome?.status !== "completed") {
+    const why = outcome?.status === "aborted" ? stopped : "The job failed";
+    return textResult(`${why} (${outcome?.status ?? "no outcome"}).${outcome?.error ? ` ${JSON.stringify(outcome.error)}` : ""}`, true, { taskId });
+  }
+  const { result } = outcome;
+  return textResult(typeof result === "string" ? result : JSON.stringify(result, null, 2), result?.ok === false, { taskId });
 }
 
 // ---- Tool definitions ----
@@ -330,12 +377,12 @@ const kbSearchTool = defineTool({
     domain: opt(str()),
     limit: opt(num()),
   }),
-  async execute(args) {
+  async execute(args, _api, context) {
     const cliArgs = ["search"];
     if (args.type) cliArgs.push("--type", args.type);
     if (args.domain) cliArgs.push("--domain", args.domain);
     if (args.limit) cliArgs.push("--limit", String(Math.round(args.limit)));
-    const r = runKbCli(cliArgs, { positional: [args.query] });
+    const r = await runKbCli(cliArgs, { positional: [args.query], signal: context?.abortSignal });
     return textResult(r.text, r.exitCode !== 0, { exitCode: r.exitCode });
   },
 });
@@ -350,12 +397,12 @@ const kbReadTool = defineTool({
     lines: opt(str()),
     meta_only: opt(bool()),
   }),
-  async execute(args) {
+  async execute(args, _api, context) {
     const cliArgs = ["read"];
     if (args.section) cliArgs.push("--section", args.section);
     if (args.lines) cliArgs.push("--lines", args.lines);
     if (args.meta_only) cliArgs.push("--meta-only");
-    const r = runKbCli(cliArgs, { positional: [args.path] });
+    const r = await runKbCli(cliArgs, { positional: [args.path], signal: context?.abortSignal });
     return textResult(r.text, r.exitCode !== 0, { exitCode: r.exitCode });
   },
 });
@@ -367,10 +414,10 @@ const kbTasksTool = defineTool({
   parameters: obj({
     status: opt(union([lit("all"), lit("open"), lit("doing"), lit("waiting"), lit("done")])),
   }),
-  async execute(args) {
+  async execute(args, _api, context) {
     const cliArgs = ["tasks"];
     if (args.status) cliArgs.push("--status", args.status);
-    const r = runKbCli(cliArgs);
+    const r = await runKbCli(cliArgs, { signal: context?.abortSignal });
     return textResult(r.text, r.exitCode !== 0, { exitCode: r.exitCode });
   },
 });
@@ -384,11 +431,11 @@ const kbRecallTool = defineTool({
     source: opt(str()),
     limit: opt(num()),
   }),
-  async execute(args) {
+  async execute(args, _api, context) {
     const cliArgs = ["recall"];
     if (args.source) cliArgs.push("--source", args.source);
     if (args.limit) cliArgs.push("--limit", String(Math.round(args.limit)));
-    const r = runKbCli(cliArgs, { positional: [args.query] });
+    const r = await runKbCli(cliArgs, { positional: [args.query], signal: context?.abortSignal });
     return textResult(r.text, r.exitCode !== 0, { exitCode: r.exitCode });
   },
 });
@@ -406,11 +453,11 @@ const kbReviewTool = defineTool({
     evidence: opt(str()),
     target: opt(str()),
   }),
-  async execute(args) {
+  async execute(args, _api, context) {
     if (args.action === "list") {
       const cliArgs = ["review", "list"];
       if (args.status) cliArgs.push("--status", args.status);
-      const r = runKbCli(cliArgs);
+      const r = await runKbCli(cliArgs, { signal: context?.abortSignal });
       return textResult(r.text, r.exitCode !== 0, { exitCode: r.exitCode });
     }
     const cliArgs = [
@@ -421,7 +468,7 @@ const kbReviewTool = defineTool({
     ];
     if (args.evidence) cliArgs.push("--evidence", args.evidence);
     if (args.target) cliArgs.push("--target", args.target);
-    const r = runKbCli(cliArgs);
+    const r = await runKbCli(cliArgs, { signal: context?.abortSignal });
     return textResult(r.text, r.exitCode !== 0, { exitCode: r.exitCode });
   },
 });
@@ -448,10 +495,10 @@ const kbGateTool = defineTool({
 
 const kbJournalTool = defineTool({
   name: "kb_journal",
-  description: "Run, checkpoint, park on signals, or inspect multi-phase durable KB workflows.",
+  description: "Run, checkpoint, park on signals, or inspect multi-phase durable KB workflows. To ask the user for a go-ahead and wait for it however long it takes: action `park` with `signal` (what it is for), `prompt` (what they need to know to decide) and no `run_id`; the chat shows them Approve and Decline, and the result says which.",
   replay: "safe",
   parameters: obj({
-    action: union([lit("list"), lit("show"), lit("start"), lit("checkpoint"), lit("park"), lit("resolve"), lit("finish")]),
+    action: union([lit("list"), lit("show"), lit("start"), lit("checkpoint"), lit("park"), lit("resolve"), lit("finish"), lit("schedule_restart")]),
     run_id: opt(str()),
     workflow: opt(str()),
     request_id: opt(str()),
@@ -463,6 +510,13 @@ const kbJournalTool = defineTool({
     status: opt(union([lit("completed"), lit("failed")])),
   }),
   async execute(args, api, context) {
+    if (args.action === "schedule_restart") {
+      // Write a sentinel file; the server picks it up after the current turn ends and restarts.
+      const cfgDir = process.env.KB_HARNESS_CONFIG_DIR || join(process.env.HOME || "/tmp", ".config", "kb-harness");
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(join(cfgDir, "restart_after_turn"), new Date().toISOString(), { mode: 0o600 });
+      return { ok: true, status: "scheduled", detail: "The harness will restart after all active turns finish." };
+    }
     if (args.action === "park" && args.signal && !args.run_id) {
       // Native pi-durable zero-process signal wait when no legacy Python journal run_id is specified.
       return runChildTask(
@@ -491,14 +545,39 @@ const kbJournalTool = defineTool({
       if (args.status) cliArgs.push("--status", args.status);
       positional.push(args.run_id || "");
     }
-    const r = runKbCli(cliArgs, { positional });
+    const r = await runKbCli(cliArgs, { positional, signal: context?.abortSignal });
+    return textResult(r.text, r.exitCode !== 0, { exitCode: r.exitCode });
+  },
+});
+
+const kbScheduleTool = defineTool({
+  name: "kb_schedule",
+  description: "Jobs the harness runs by itself at set times, each with its own chat for the results. Only add what the user asked for. `add` needs `name`, `when` (local time: \"sun 09:00\", \"mon,thu 18:30\", \"daily 08:00\", \"weekdays 9am\", \"every 6h\") and either `command` (a shell command, costs nothing; prefer it when one will do) or `prompt` (a message to an agent, spends model allowance on every run); the same name again changes the job. `quiet`: a command that worked says nothing. `run` runs it now as well.",
+  replay: "safe",
+  parameters: obj({
+    action: union([lit("list"), lit("add"), lit("pause"), lit("resume"), lit("remove"), lit("run")]),
+    name: opt(str()),
+    when: opt(str()),
+    command: opt(str()),
+    prompt: opt(str()),
+    quiet: opt(bool()),
+    mode: opt(union([lit("plan"), lit("edit")])),
+  }),
+  async execute(args, _api, context) {
+    const cliArgs = ["schedule", args.action];
+    if (args.action === "add") {
+      // `--flag=value`, so a value that starts with a dash stays a value.
+      for (const key of ["when", "command", "prompt", "mode"]) if (args[key]) cliArgs.push(`--${key}=${args[key]}`);
+      if (args.quiet) cliArgs.push("--quiet");
+    }
+    const r = await runKbCli(cliArgs, { positional: args.action === "list" ? [] : [args.name || ""], signal: context?.abortSignal });
     return textResult(r.text, r.exitCode !== 0, { exitCode: r.exitCode });
   },
 });
 
 const kbDelegateTool = defineTool({
   name: "kb_delegate",
-  description: "Run a bounded subagent turn as a durable child task via the unified KB harness routing combos.",
+  description: "Run a bounded subagent turn as a durable child task via the unified KB harness routing combos (`combo: \"cheap\"` for bounded jobs). Use this rather than `kb-tool delegate` in bash.",
   replay: "unsafe",
   parameters: obj({
     prompt: str(),
@@ -529,6 +608,29 @@ const kbColabTool = defineTool({
   },
 });
 
+const kbContextBridgeTool = defineTool({
+  name: "kb_context_bridge",
+  description: "Read another chat's key decisions, outcomes and file paths as a deterministic summary (zero LLM calls). Use for handoffs between sessions without reading raw transcripts.",
+  replay: "safe",
+  parameters: obj({
+    session_id: opt(str()),
+    budget: opt(num()),
+    list_recent: opt(bool()),
+  }),
+  async execute(args, _api, context) {
+    const cliArgs = ["--json"];
+    if (args.list_recent || !args.session_id) {
+      cliArgs.push("--list");
+    } else {
+      cliArgs.push(args.session_id);
+      if (args.budget) cliArgs.push("--budget", String(args.budget));
+    }
+    const r = await runPythonScript("core/harness/context_bridge.py", cliArgs, { signal: context?.abortSignal });
+    if (r.skipped) return { ok: false, error: "context_bridge.py not present" };
+    try { return JSON.parse(r.text); } catch { return textResult(r.text, r.exitCode !== 0, { exitCode: r.exitCode }); }
+  },
+});
+
 export function createKbDurableJobsExtension() {
   return defineExtension({
     name: "kb-durable-jobs",
@@ -540,8 +642,10 @@ export function createKbDurableJobsExtension() {
       kbReviewTool,
       kbGateTool,
       kbJournalTool,
+      kbScheduleTool,
       kbDelegateTool,
       kbColabTool,
+      kbContextBridgeTool,
     ],
     tasks: [
       KbGateTask,

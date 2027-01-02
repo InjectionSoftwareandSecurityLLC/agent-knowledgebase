@@ -184,11 +184,12 @@ class _Text(html.parser.HTMLParser):
             self.out.append(data)
 
 
-def fetch_text(url):
-    """The text of a cited URL (HTML or PDF), or raise. Kept in memory only."""
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        data, ctype = r.read(), r.headers.get("Content-Type", "")
+# Plain-client UA for the fallback fetch (generic browser string, no bot identifier).
+_FALLBACK_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+
+def _decode_response(data, ctype):
+    """Turn raw bytes + Content-Type into text (HTML→text or PDF→text)."""
     if "pdf" in ctype or data[:5] == b"%PDF-":
         import logging
         import pypdf
@@ -200,6 +201,24 @@ def fetch_text(url):
     parser = _Text()
     parser.feed(text)
     return "".join(parser.out)
+
+
+def fetch_text(url):
+    """The text of a cited URL (HTML or PDF), or raise. Kept in memory only.
+
+    Tries the standard UA first; on timeout/refusal, falls back to a plain-client
+    GET with a generic browser UA (sites that block bots but serve browsers)."""
+    for attempt, ua in enumerate([(USER_AGENT, 30), (_FALLBACK_UA, 20)]):
+        agent, timeout = ua
+        req = urllib.request.Request(url, headers={"User-Agent": agent})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                data, ctype = r.read(), r.headers.get("Content-Type", "")
+            return _decode_response(data, ctype)
+        except Exception:
+            if attempt == 1:
+                raise  # both attempts failed; let the caller handle it
+            continue  # try the fallback UA
 
 
 def cached_fetch(url, cache=None):

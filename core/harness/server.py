@@ -46,7 +46,7 @@ from pydantic import BaseModel, Field
 
 from .adapters import AdapterRegistry
 from .adapters._installer import auth_spec, install_adapter, load_provider_keys, save_provider_key
-from .adapters.base import RunRequest, prompt_requests_push
+from .adapters.base import RunRequest, prompt_requests_push, split_model_effort
 from .backup import create_backup_archive, restore_backup_archive
 from .auth import (
     WS_PROTOCOL,
@@ -98,8 +98,10 @@ from .quota import (
     classify_provider_error,
     looks_like_rate_limit,
     parse_iso_dt,
+    parse_model,
     pick_fallback,
     rank_every_option,
+    rank_options,
     recommend_best,
 )
 from .combos import (
@@ -112,6 +114,7 @@ from .combos import (
 )
 from .costs import summarize_costs
 from .model_audit import audit_models
+from .scheduled_tasks import Scheduler
 from .store import SessionStore
 from .usage import chat_usage, estimate_usage, normalize_usage
 from .themes import (
@@ -120,6 +123,8 @@ from .themes import (
     resolve_theme,
     theme_catalog,
 )
+from . import pi_jobs
+from .adapters.pi_durable import session_db
 from .terminal_ws import run_pty_websocket
 from . import voice as voice_api
 from . import live_api
@@ -327,6 +332,13 @@ def training_key(sess: dict) -> str:
     return f"{sess.get('adapter')}|{sess.get('model') or ''}|{sess.get('workspace_id')}"
 
 
+class JobAnswerRequest(BaseModel):
+    key: str = Field(min_length=1, max_length=300)  # the question that was on screen; refused if it has changed
+    approved: bool = False
+    note: str = Field(default="", max_length=4000)
+    cancel: bool = False
+
+
 class RewindRequest(BaseModel):
     message_id: int
     restore_files: bool = False
@@ -407,7 +419,7 @@ class GitPushRequest(BaseModel):
     remote: str = "origin"
 
 
-EDIT_HOOK_ADAPTERS = {"claude", "gemini", "opencode", "pi"}  # stop an edit before it happens (claims.py hook)
+EDIT_HOOK_ADAPTERS = {"pi-durable", "claude", "gemini", "opencode", "pi"}  # stop an edit before it happens (claims.py hook)
 EDIT_TOOL_NAMES = {"edit", "multiedit", "write", "patch", "notebookedit", "apply_patch", "write_file", "replace", "edit_file"}
 
 
@@ -431,6 +443,7 @@ class SessionHub:
         self.quota_mgr = quota_mgr
         self._start_lock = asyncio.Lock()
         self.disk: disk_api.DiskWatch | None = None  # set by disk_api.register
+        self.restart = None  # set by create_app: restart once every turn is done
         # Parallel chats: per-file claims shared with the agents' edit hook and git gate (claims.py).
         self.claims = ClaimsRegistry(Path(cfg.config_dir) / "parallel")
         self.claims.reset()
@@ -535,7 +548,67 @@ class SessionHub:
             "running": self.is_running(session_id),
             "buffer": buf or None,
             "queue": list(self.queued_prompts.get(session_id) or []),
+            "jobs": self.jobs(session_id),
         }
+
+    # --- durable jobs (pi_jobs.py) ---
+
+    def jobs(self, session_id: str) -> list[dict]:
+        """The chat's unfinished durable jobs: as its turn reports them, or from its database when none runs."""
+        if self.is_running(session_id):
+            return list((self.active_buffers.get(session_id) or {}).get("jobs") or [])
+        sess = self.store.get_session(session_id)
+        if not sess or sess["adapter"] != "pi-durable" or not sess.get("backend_session_id"):
+            return []
+        return pi_jobs.live_jobs(session_db(self.cfg.config_dir, session_id, sess["backend_session_id"]))
+
+    def waits_for_user(self, session_id: str) -> bool:
+        """No turn runs, and the chat can't go on until the user answers a job."""
+        return not self.is_running(session_id) and pi_jobs.only_waiting(self.jobs(session_id))
+
+    async def answer_job(self, session_id: str, job_id: int, body: "JobAnswerRequest") -> dict:
+        """The user's answer to a waiting job: into the running turn, or with a new run of the chat that carries on."""
+        job = next((j for j in self.jobs(session_id) if j["id"] == job_id and j.get("ask")), None)
+        if not job or job["ask"].get("key") != body.key:
+            raise HTTPException(status_code=409, detail="This isn't waiting for an answer any more. The chat shows what is.")
+        ask, note = job["ask"], body.note.strip()
+        title = str(ask.get("title") or job["kind"])
+        if body.cancel:
+            text, item = f"Stop this job: {title}", {"type": "cancel_job", "taskId": job_id}
+        else:
+            if body.approved and ask.get("canApprove") is False:
+                raise HTTPException(status_code=400, detail="There is no saved work to approve. Send it back with a note.")
+            if not body.approved and ask.get("needsNote") and not note:
+                raise HTTPException(status_code=400, detail="Say what should change.")
+            text = f"{'Approved' if body.approved else 'Not approved'}: {title}" + (f"\n\n{note}" if note else "")
+            item = {"type": "answer", "taskId": job_id, "key": body.key, "approved": body.approved, "note": note, "by": "user"}
+        meta = {"job_answer": {"job": job_id, "kind": job["kind"], "approved": body.approved, "cancel": body.cancel}}
+        if self.is_running(session_id):
+            control = self.controls.get(session_id)
+            if control is None or not control.put(item):
+                raise HTTPException(status_code=409, detail="The chat is between two steps. Try again in a moment.")
+            msg = self._safe_add_message(session_id, "user", text, meta={"live": True, **meta})
+            await self.broadcast(session_id, {"type": "user_message", "message": msg})
+            return msg or {}
+        return await self.start_turn(session_id, text, message_meta=meta,
+                                     resume_job={"cancel": job_id} if body.cancel else {"answer": item})
+
+    async def resume_left_jobs(self) -> None:
+        """After a start: chats whose job was cut off or asleep go on, those that wait for the user say so."""
+        for sess in self.store.list_sessions(limit=1000):
+            sid = sess["id"]
+            try:
+                jobs = await asyncio.to_thread(self.jobs, sid)
+                waits = pi_jobs.only_waiting(jobs)
+                if waits != (sess["status"] == "waiting_approval"):
+                    self.store.set_status(sid, "waiting_approval" if waits else "idle")
+                while jobs and not waits and disk_api.halted():
+                    await asyncio.sleep(30)
+                if jobs and not waits and not self.is_running(sid):
+                    await self.start_turn(sid, "[KB-HARNESS] The harness restarted. This chat's unfinished job goes on by itself.",
+                                          message_meta={"job_resumed": True}, resume_job={})
+            except Exception:
+                logging.getLogger("kb_harness").exception("could not carry on the job of chat %s", sid)
 
     async def require_training_ok(self, sess: dict) -> bool:
         """Whether this chat's model may train on what it is sent; refuses (428) until the user has
@@ -612,7 +685,7 @@ class SessionHub:
 
     async def deliver(self, session_id: str, text: str, meta: dict | None = None) -> str:
         """Get a message to a chat whatever it is doing: "live" (into the running turn), "queued" or "started"."""
-        if not self.is_running(session_id):
+        if not self.is_running(session_id) and not self.waits_for_user(session_id):
             try:
                 await self.start_turn(session_id, text, message_meta=meta)
                 return "started"
@@ -633,6 +706,8 @@ class SessionHub:
         return False
 
     async def shutdown_all(self) -> None:
+        for control in self.controls.values():
+            control.detach = True  # durable jobs go on at the next start (resume_left_jobs)
         for sid in list(self.cancel_events.keys()):
             await self.cancel_turn(sid)
         tasks = [t for t in self.active_tasks.values() if not t.done()]
@@ -711,6 +786,41 @@ class SessionHub:
         opt = resolved.get("picked")
         return (opt, kind) if opt else None
 
+    async def _ensure_model_available(self, sess: dict) -> dict:
+        """Move a chat whose saved adapter/model disappeared (a provider was removed, or an
+        effort id was renamed) to the best detected option for the same family and effort."""
+        aid = sess["adapter"]
+        mid = (sess.get("model") or "").strip()
+        adapter = self.registry.get(aid)
+        if adapter is not None and not mid:
+            return sess
+        overrides = (self.cfg.data.get("adapters") or {}).get("binary_overrides")
+        detected = await asyncio.to_thread(self.registry.detect_all, overrides, False, True)
+        info = next((d for d in detected if d["id"] == aid), None)
+        model_ids = {str(m.get("id") or "") for m in ((info or {}).get("models") or [])}
+        model_ids |= {split_model_effort(m)[0] for m in model_ids}  # an id without its effort still works
+        if adapter is not None and (mid in model_ids or (info and info.get("available") and not model_ids)):
+            return sess
+        acfg = self.cfg.data.get("adapters") or {}
+        enabled = list(acfg.get("enabled", [])) if acfg.get("configured") else []
+        eligible, exhausted, unauth = rank_options(detected, {}, enabled or None, include_skipped=True)
+        options = eligible + exhausted + unauth
+        want = parse_model(aid, mid)
+        same = [o for o in options if o["family"] == want["family"] and o["effort"] == want["effort"]]
+        if not same:
+            same = [o for o in options if o["family"] == want["family"]]
+        pick = same[0] if same else (eligible[0] if eligible else (options[0] if options else None))
+        if not pick:
+            return sess
+        updates = {"adapter": pick["adapter"], "model": pick["model"], "primary_json": ""}
+        if pick["adapter"] != aid:
+            updates["backend_session_id"] = ""
+        sess = self.store.update_session(sess["id"], **updates) or sess
+        old = f"{aid}/{mid}" if mid else aid
+        await self.broadcast(sess["id"], {"type": "status", "text": f"Saved model {old} is no longer available; switched to {pick['label']} via {pick['adapter']}."})
+        await self.broadcast(sess["id"], {"type": "session_updated", "session": sess})
+        return sess
+
     async def _maybe_return_to_primary(self, sess: dict) -> dict:
         """A chat running on a quota stand-in goes back to its own agent once that has reset."""
         primary = json.loads(sess.get("primary_json") or "{}")
@@ -738,7 +848,9 @@ class SessionHub:
         force: bool = False,
         voice: bool = False,
         message_meta: dict | None = None,
+        resume_job: dict | None = None,
     ) -> dict:
+        """`resume_job`: carry on the chat's unfinished run (RunRequest.resume_job); `prompt` is then only shown."""
         interrupted: dict | None = None
         cur = self.store.get_session(session_id)
         if cur and not (json.loads(cur.get("primary_json") or "{}").get("adapter")):
@@ -773,12 +885,17 @@ class SessionHub:
                 raise HTTPException(status_code=404, detail="Session not found.")
             if self.is_running(session_id):
                 raise HTTPException(status_code=409, detail="This session already has a turn running.")
+            waits = resume_job is None and self.waits_for_user(session_id)
+            if waits and not force:
+                raise HTTPException(status_code=423, detail="This chat waits for your answer about a job. Answer it first, or stop the job.")
 
             ws = self.cfg.get_workspace(sess["workspace_id"])
             if not ws:
                 raise HTTPException(status_code=400, detail="Session workspace is no longer configured.")
 
-            sess = await self._maybe_return_to_primary(sess)
+            if resume_job is None:  # an unfinished run can only go on where it is
+                sess = await self._maybe_return_to_primary(sess)
+                sess = await self._ensure_model_available(sess)
             adapter = self.registry.get(sess["adapter"])
             if not adapter:
                 raise HTTPException(status_code=400, detail=f"Unknown adapter: {sess['adapter']}")
@@ -815,7 +932,9 @@ class SessionHub:
                 "prompt": prompt[:4000],  # the Command view shows what the turn was asked to do
             }
 
-            allow_push = bool(explicit_allow_push or prompt_requests_push(prompt))
+            # A scheduled prompt never approves a push: nobody is there to say it.
+            allow_push = bool(explicit_allow_push or (resume_job is None and not (message_meta or {}).get("schedule")
+                                                      and prompt_requests_push(prompt)))
             interrupt_note = ""
             if interrupted:
                 interrupt_note = interrupted_turn_note(
@@ -827,7 +946,7 @@ class SessionHub:
                 self._run_turn(
                     sess, ws, adapter, prompt, allow_push, cancel_ev,
                     user_msg_id=user_msg["id"], voice=voice, theme_token=theme_token,
-                    interrupt_note=interrupt_note,
+                    interrupt_note=interrupt_note, resume_job=resume_job, drop_jobs=waits,
                 )
             )
             self.active_tasks[session_id] = task
@@ -904,6 +1023,8 @@ class SessionHub:
         voice: bool = False,
         theme_token: str = "",
         interrupt_note: str = "",
+        resume_job: dict | None = None,
+        drop_jobs: bool = False,
     ):
         sid = sess["id"]
         mode = sess.get("mode", "edit")
@@ -1005,6 +1126,7 @@ class SessionHub:
             )
 
             req.agents_dir = str(Path(self.cfg.config_dir) / "agents")
+            req.resume_job, req.drop_jobs, req.can_ask = resume_job, drop_jobs, True
             saw_rate_limit = False
             rate_limit_cd = None
             overload_tries = 0
@@ -1066,6 +1188,12 @@ class SessionHub:
                             # This agent hasn't reported tokens (some only do at the end): show an estimate.
                             buf["usage"] = self._estimate_turn(req, buf)
                             await self.broadcast(sid, {"type": "usage", "data": buf["usage"]})
+                    elif ev.type in ("jobs", "parked"):
+                        buf["jobs"] = ev.data.get("jobs") or []
+                        buf["parked"] = ev.type == "parked"
+                        await self.broadcast(sid, {"type": "jobs", "jobs": buf["jobs"]})
+                    elif ev.type == "detached":
+                        buf["detached"] = True
                     elif ev.type == "agent":
                         info = {"started": time.time(), **(buf["agents"].get(ev.data["id"]) or {}), **ev.data}
                         buf["agents"][ev.data["id"]] = info
@@ -1122,9 +1250,9 @@ class SessionHub:
                     pass
                 if cancel_ev.is_set():
                     break
-                if (len(buf["steps"]), len(buf["text"])) != progress_mark and new_backend_sid:
+                if ((len(buf["steps"]), len(buf["text"])) != progress_mark or resume_job is not None) and new_backend_sid:
                     # It got partway: continue in the same backend session instead of starting over.
-                    req = dataclasses.replace(req, backend_session_id=new_backend_sid, prompt=(
+                    req = dataclasses.replace(req, backend_session_id=new_backend_sid, resume_job=None, drop_jobs=False, prompt=(
                         "[KB-HARNESS] The provider was overloaded and cut off your last reply. "
                         "Continue exactly where you left off; don't redo finished steps."))
                 else:
@@ -1260,6 +1388,8 @@ class SessionHub:
             if not answer and narration:
                 answer = narration.pop()["text"]
             final_text = answer or buf["text"].strip() or "(No text output returned.)"
+            if buf.get("parked"):
+                final_text = (answer + "\n\n" if answer else "") + f"**Waiting for your answer:** {pi_jobs.titles(buf['jobs'])}"
             elapsed = round(max(0.0, time.time() - float(buf.get("started_at", time.time()))), 1)
             meta = {
                 "tools": buf["tools"],
@@ -1275,7 +1405,8 @@ class SessionHub:
                 meta["backend_sid"] = new_backend_sid
             if cancel_ev.is_set():
                 partial = "" if final_text == "(No text output returned.)" else final_text
-                tag = "*(Interrupted by a new message.)*" if buf.get("interrupted") else "*(Turn cancelled.)*"
+                tag = ("*(Interrupted by a new message.)*" if buf.get("interrupted")
+                       else "*(The harness restarted. This job goes on by itself.)*" if buf.get("detached") else "*(Turn cancelled.)*")
                 final_text = (partial + "\n\n" if partial else "") + tag
                 meta["cancelled"] = True
                 if buf.get("interrupted"):
@@ -1302,7 +1433,8 @@ class SessionHub:
                     self._gate_tasks.add(gate)  # keep a reference: the loop only holds a weak one
                     gate.add_done_callback(self._gate_tasks.discard)
                 # Phase 4: soft auto-compact past 40 messages or 60k chars (originals kept in DB).
-                if (self.cfg.data.get("maintenance") or {}).get("auto_compact", True) and not cancel_ev.is_set():
+                # Not while a job is unfinished: a compacted chat starts a new backend session, without it.
+                if (self.cfg.data.get("maintenance") or {}).get("auto_compact", True) and not cancel_ev.is_set() and not buf.get("parked"):
                     try:
                         active_msgs = self.store.list_messages(sid, limit=500, include_compacted=False)
                         if should_auto_compact(active_msgs):
@@ -1332,16 +1464,30 @@ class SessionHub:
                 self.claims.end(sid)
             pending_r = self.store.get_resume(sid)
             final_status = "paused_quota" if (pending_r and pending_r.get("status") == "waiting") else "idle"
-            self.store.update_session(sid, status=final_status)
             self.active_buffers.pop(sid, None)
             self.cancel_events.pop(sid, None)
             self.controls.pop(sid, None)
             self.active_tasks.pop(sid, None)
+            jobs = self.jobs(sid)
+            if final_status == "idle" and pi_jobs.only_waiting(jobs):
+                final_status = "waiting_approval"
+            self.store.update_session(sid, status=final_status)
+            if jobs or buf.get("jobs"):
+                await self.broadcast(sid, {"type": "jobs", "jobs": jobs})
             self.theme_tokens.pop(sid, None)
             self.notify(sid)
             await self.broadcast(sid, {"type": "turn_end", "session_id": sid})
             if self.disk and temp_before is not None:
                 asyncio.create_task(self.disk.check_leftovers(sid, temp_before))
+            # An agent scheduled a restart for after all turns complete (efficiency ledger: "restart after the current turn").
+            sentinel = self.cfg.config_dir / "restart_after_turn"
+            if sentinel.is_file():
+                try:
+                    sentinel.unlink()
+                except OSError:
+                    pass
+                if self.restart:
+                    self.restart()
             # Drain next queued prompt automatically if the turn ended normally (not force-interrupted or quota-paused).
             if final_status == "idle" and not (isinstance(buf, dict) and buf.get("interrupted")) and self.queued_prompts.get(sid):
                 nxt = self.queued_prompts[sid].pop(0)
@@ -1366,30 +1512,9 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
     quota_mgr = QuotaManager(cfg.config_dir)
     quota_mgr.billing_prefs = dict((cfg.data.get("adapters") or {}).get("billing") or {})
     hub = SessionHub(cfg, store, registry, conc, quota_mgr=quota_mgr)
+    schedules = Scheduler(cfg, store, hub, disk_api.halted)
     pending_totp: dict[str, str] = {}
     pending_setup_totp: dict[str, str] = {"secret": ""}
-
-    async def _weekly_health_loop():
-        while True:
-            try:
-                if (cfg.data.get("maintenance") or {}).get("weekly_scan_enabled", True) and not disk_api.halted():
-                    last = store.latest_health_run()
-                    stale = True
-                    if last and last.get("checked_at"):
-                        try:
-                            ts = dt.datetime.fromisoformat(last["checked_at"])
-                            if (dt.datetime.now(dt.timezone.utc) - ts).days < 7:
-                                stale = False
-                        except ValueError:
-                            pass
-                    if stale:
-                        rep = await asyncio.to_thread(run_kb_health, cfg.kb_root, True, True)
-                        store.save_health_run(rep)
-                        cfg.data["maintenance"]["last_health_scan"] = rep.get("checked_at")
-                        cfg.save()
-            except Exception:
-                pass
-            await asyncio.sleep(6 * 3600)
 
     async def _chat_import_loop():
         """Every chat ends up in harness.db: bring in the ones held outside the harness (Claude Code,
@@ -1505,13 +1630,14 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        bg_health = asyncio.create_task(_weekly_health_loop())
+        bg_schedules = asyncio.create_task(schedules.loop())
         bg_resume = asyncio.create_task(_auto_resume_loop())
         bg_import = asyncio.create_task(_chat_import_loop())
         bg_recover = asyncio.create_task(_limit_recovery_loop())
         bg_theme = asyncio.create_task(hub.theme_inbox_loop())
         bg_disk = asyncio.create_task(disk.loop())
         bg_agents = asyncio.create_task(agent_talk.rpc_loop())
+        bg_jobs = asyncio.create_task(hub.resume_left_jobs())
         asyncio.create_task(_warm_caches())
         asyncio.create_task(live.autostart())  # KB Assistant Live worker, if turned on
         asyncio.create_task(wiki_srv.autostart())  # KB wiki server job, if turned on
@@ -1521,13 +1647,15 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             await colab_mgr.shutdown()
             await wiki_srv.shutdown()
             await live.shutdown()
-            bg_health.cancel()
+            bg_schedules.cancel()  # stops a command that is running
+            await asyncio.gather(bg_schedules, return_exceptions=True)
             bg_resume.cancel()
             bg_import.cancel()
             bg_recover.cancel()
             bg_theme.cancel()
             bg_disk.cancel()
             bg_agents.cancel()
+            bg_jobs.cancel()
             await hub.shutdown_all()
 
     app = FastAPI(title="KB Harness", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -1537,30 +1665,63 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
     app.state.conc = conc
     app.state.quota_mgr = quota_mgr
     app.state.hub = hub
+    app.state.schedules = schedules
     app.state.restart_requested = False
+    app.state.restart_task = None
+    app.state.restart_waiting = False
     app.state.uvicorn_server = None
     app.state.started_at = time.time()
 
-    def _schedule_restart(delay: float = 0.4, wait_for_turns: bool = True) -> None:
+    def _active_turn_count() -> int:
+        """Turns a restart has to wait for: not one that only follows a sleeping job, which goes on after it."""
+        return sum(1 for sid, t in hub.active_tasks.items()
+                   if not t.done() and not pi_jobs.can_be_left((hub.active_buffers.get(sid) or {}).get("jobs") or []))
+
+    def _schedule_restart(delay: float = 0.4, wait_for_turns: bool = True) -> dict:
         if app.state.restart_requested:
-            return
+            # Allow an explicit immediate restart (e.g. user clicked Restart in the UI)
+            # to override an earlier wait_for_turns=True request, without duplicating tasks.
+            if not wait_for_turns and app.state.restart_waiting:
+                prev = app.state.restart_task
+                if prev is not None and not prev.done():
+                    prev.cancel()
+                app.state.restart_requested = False
+                app.state.restart_waiting = False
+            else:
+                active = _active_turn_count()
+                return {
+                    "ok": True,
+                    "status": "waiting_for_turns" if (app.state.restart_waiting and active) else "restarting",
+                    "active_turns": active,
+                    "pid": os.getpid(),
+                }
         app.state.restart_requested = True
+        app.state.restart_waiting = bool(wait_for_turns)
 
         async def _do_restart():
             await asyncio.sleep(max(0.15, min(15.0, float(delay))))
             if wait_for_turns:
-                deadline = time.monotonic() + 25.0
-                while time.monotonic() < deadline:
-                    if not any(not t.done() for t in hub.active_tasks.values()):
-                        break
+                # Never force-kill active turns when wait_for_turns=True: wait until every
+                # in-flight turn finishes (or an explicit wait_for_turns=False overrides us).
+                while _active_turn_count() > 0:
                     await asyncio.sleep(0.25)
+            app.state.restart_waiting = False
             srv = app.state.uvicorn_server
             if srv is not None:
                 srv.should_exit = True
             else:
                 os.kill(os.getpid(), signal.SIGTERM)
 
-        asyncio.create_task(_do_restart())
+        app.state.restart_task = asyncio.create_task(_do_restart())
+        active = _active_turn_count()
+        return {
+            "ok": True,
+            "status": "waiting_for_turns" if (wait_for_turns and active) else "restarting",
+            "active_turns": active,
+            "pid": os.getpid(),
+        }
+
+    hub.restart = _schedule_restart
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -2354,8 +2515,7 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
     @app.post("/api/system/restart")
     async def system_restart(body: RestartRequest, request: Request):
         require_auth(request, cfg.data["auth"], check_csrf=True)
-        _schedule_restart(delay=body.delay, wait_for_turns=body.wait_for_turns)
-        return {"ok": True, "status": "restarting", "pid": os.getpid()}
+        return _schedule_restart(delay=body.delay, wait_for_turns=body.wait_for_turns)
 
     # --- Shared Sessions & Live Chat ---
 
@@ -2396,11 +2556,15 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
                 adapter_id = picked["adapter"]
                 model_id = picked["model"]
             else:
-                rec = recommend_best(detected, quotas, enabled, preference="best")
+                usable = enabled if combo_name == "code" else [a for a in enabled if a != "opencode"]  # it only codes
+                rec = recommend_best(detected, quotas, usable, preference="best")
                 adapter_id = rec["adapter"]
                 model_id = rec["model"]
         if not adapter_id or adapter_id == "auto":
-            adapter_id = acfg.get("default_adapter") or "agy"
+            adapter_id = acfg.get("default_adapter") or next(
+                (a for a in (acfg.get("enabled") or ()) if registry.get(a)),
+                "pi-durable",
+            )
         if model_id == "auto":
             model_id = acfg.get("default_model") or ""
         if not registry.get(adapter_id):
@@ -2451,6 +2615,8 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
             raise HTTPException(status_code=400, detail="Invalid mode.")
         cur = store.get_session(session_id)
         if cur and "adapter" in updates and updates["adapter"] != cur.get("adapter"):
+            if hub.waits_for_user(session_id):
+                raise HTTPException(status_code=409, detail="A job in this chat waits for your answer, and only this agent can go on with it. Answer it or stop it first.")
             # Another agent can't resume this one's CLI session; it gets the chat history instead.
             updates["backend_session_id"] = ""
             updates["primary_json"] = ""  # a manual switch ends any quota stand-in
@@ -2514,7 +2680,9 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
                 return {"ok": True, "queued": False, "message": msg}
             except HTTPException as exc:
                 # The turn before this one was still starting when we looked: queue behind it.
-                if not (body.queue and exc.status_code == 409 and hub.is_running(session_id)):
+                # Or a job in this chat waits for the user's answer: the message goes out after it.
+                if not (body.queue and exc.status_code == 409 and hub.is_running(session_id)) \
+                        and not (exc.status_code == 423 and hub.waits_for_user(session_id)):
                     raise
         item = await hub.enqueue_prompt(
             session_id,
@@ -2567,6 +2735,15 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         require_auth(request, cfg.data["auth"], check_csrf=True)
         ok = await hub.cancel_turn(session_id)
         return {"ok": ok}
+
+    @app.post("/api/sessions/{session_id}/jobs/{job_id}/answer")
+    async def answer_job(session_id: str, job_id: int, body: JobAnswerRequest, request: Request):
+        """The user approves, declines or stops a durable job that waits for them."""
+        require_auth(request, cfg.data["auth"], check_csrf=True)
+        if not store.get_session(session_id):
+            raise HTTPException(status_code=404, detail="Session not found.")
+        msg = await hub.answer_job(session_id, job_id, body)
+        return {"ok": True, "message": msg}
 
     @app.post("/api/sessions/{session_id}/rewind")
     async def rewind_session(session_id: str, body: RewindRequest, request: Request):
@@ -2623,6 +2800,8 @@ def create_app(config_dir: Path = DEFAULT_CONFIG_DIR, kb_root: Path = KB_ROOT) -
         require_auth(request, cfg.data["auth"], check_csrf=True)
         if hub.is_running(session_id):
             raise HTTPException(status_code=409, detail="Stop the running turn before compacting.")
+        if hub.waits_for_user(session_id):
+            raise HTTPException(status_code=409, detail="A job in this chat waits for your answer. Answer it or stop it before compacting.")
         sess = store.get_session(session_id)
         if not sess:
             raise HTTPException(status_code=404, detail="Session not found.")

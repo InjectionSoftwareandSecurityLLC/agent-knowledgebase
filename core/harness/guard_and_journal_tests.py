@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 KB_ROOT = Path(__file__).resolve().parents[2]
 if str(KB_ROOT) not in sys.path:
@@ -137,6 +138,28 @@ class TestToolGuard(unittest.TestCase):
         # Shell sweep over core/ -> ALLOWED
         sok = tool_guard.check_shell_command("rg -n 'quota' core/harness", str(KB_ROOT), KB_ROOT)
         self.assertIsNone(sok)
+
+    def test_blocks_live_harness_self_restart_allows_inspection(self):
+        # Agent attempting to restart or kill the live KB Harness mid-turn -> BLOCKED
+        for cmd in (
+            "curl -s -X POST http://127.0.0.1:8787/api/system/restart -d '{}'",
+            ".venv/bin/python -c \"urllib.request.urlopen('http://127.0.0.1:8787/api/system/restart')\"",
+            "launchctl kickstart -k gui/501/com.kb.harness",
+            "systemctl --user restart kb-harness",
+            "pkill -f core.harness.server",
+            "kill $(cat ~/.config/kb-harness/server.pid)",
+        ):
+            blk = tool_guard.check_shell_command(cmd, str(KB_ROOT), KB_ROOT)
+            self.assertIsNotNone(blk, f"Expected block for: {cmd}")
+            self.assertIn("Restart", blk)
+
+        # Read-only code inspection mentioning /api/system/restart -> ALLOWED
+        for ok_cmd in (
+            "grep -rn '/api/system/restart' core/harness/",
+            "git diff core/harness/server.py | grep -n '/api/system/restart'",
+            "sed -n '2390,2410p' core/harness/server.py",
+        ):
+            self.assertIsNone(tool_guard.check_shell_command(ok_cmd, str(KB_ROOT), KB_ROOT), ok_cmd)
 
     def test_push_guard_env_injects_kb_tool_and_shims(self):
         req = RunRequest(
@@ -559,6 +582,70 @@ class TestPhase3PiPackageAndParity(unittest.TestCase):
                 "input_tokens": 30, "output_tokens": 5, "cached_tokens": 1, "total_tokens": 36, "requests": 2,
             })
             self.assertEqual(evs[-1].type, "done")
+
+    def test_pi_discovers_effort_variants_and_passes_thinking(self):
+        import asyncio
+        import stat
+        from core.harness.adapters.base import RunRequest
+        from core.harness.adapters.pi import PiAdapter, _discover_pi_models, _PI_MODELS_CACHE
+
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            (home / "auth.json").write_text(json.dumps({"google": {"type": "api_key", "key": "dummy"}}), encoding="utf-8")
+            fake_pi = home / "fake-pi"
+            argv_log = home / "argv.json"
+            fake_pi.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                "if '--list-models' in sys.argv:\n"
+                "    print('provider model context max-out thinking images')\n"
+                "    print('google gemini-4-neon 1M 64K yes no')\n"
+                "    print('google gemini-3.8-flash 1M 64K no no')\n"
+                "    sys.exit(0)\n"
+                f"open({str(argv_log)!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
+                "for line in sys.stdin:\n"
+                "    rec = json.loads(line)\n"
+                "    if rec.get('type') == 'prompt':\n"
+                "        print(json.dumps({'type':'response','command':'prompt','success':True}), flush=True)\n"
+                "        print(json.dumps({'type':'agent_end','messages':[]}), flush=True)\n",
+                encoding="utf-8",
+            )
+            fake_pi.chmod(fake_pi.stat().st_mode | stat.S_IXUSR)
+            env = {
+                "PI_CODING_AGENT_DIR": str(home),
+                "KB_HARNESS_CONFIG_DIR": str(home / "config"),
+            }
+            _PI_MODELS_CACHE.clear()
+            with mock.patch.dict(os.environ, env):
+                ms = _discover_pi_models(str(fake_pi))
+                ids = {m["id"] for m in ms}
+                self.assertIn("google/gemini-4-neon", ids)
+                for lvl in ("low", "medium", "high", "xhigh"):
+                    self.assertIn(f"google/gemini-4-neon-{lvl}", ids)
+                self.assertNotIn("google/gemini-3.8-flash-low", ids)
+                variant = next(m for m in ms if m["id"] == "google/gemini-4-neon-high")
+                self.assertEqual(variant.get("effort"), "high")
+                self.assertEqual(variant.get("short_label"), "gemini-4-neon (High)")
+
+                req = RunRequest(
+                    session_id="s-pi-effort",
+                    prompt="hi",
+                    workspace_path=td,
+                    kb_root=td,
+                    mode="edit",
+                    model="google/gemini-4-neon-xhigh",
+                    binary_override=str(fake_pi),
+                )
+
+                async def _run():
+                    return [ev async for ev in PiAdapter().stream(req, asyncio.Event())]
+
+                asyncio.run(_run())
+            _PI_MODELS_CACHE.clear()
+            args = json.loads(argv_log.read_text(encoding="utf-8"))
+            self.assertEqual(args[args.index("--provider") + 1], "google")
+            self.assertEqual(args[args.index("--model") + 1], "gemini-4-neon")
+            self.assertEqual(args[args.index("--thinking") + 1], "xhigh")
 
     def test_agy_step_update_includes_command_path_and_output(self):
         from core.harness.adapters.agy import _extract_stream_text

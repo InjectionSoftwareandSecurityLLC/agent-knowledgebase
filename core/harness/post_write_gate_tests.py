@@ -6,6 +6,7 @@ a message queued while the turn before it is still starting.
 import asyncio
 import tempfile
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -14,7 +15,7 @@ from unittest import mock
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from core.harness import server
+from core.harness import ops_api, server
 from core.harness.concurrency import ConcurrencyManager
 from core.harness.server import SessionHub
 
@@ -57,6 +58,24 @@ class PostWriteGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved[0][:2], ("s1", 7))
         self.assertFalse(saved[0][2]["gate"]["ok"])
         self.assertEqual((sent[0]["type"], sent[0]["message_id"]), ("gate_result", 7))
+
+
+class CommandViewTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_slow_ps_does_not_hold_up_the_chats(self):
+        def slow_ps():
+            time.sleep(0.6)
+            return {}
+
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict("os.environ"), \
+             mock.patch.object(server, "require_auth"), mock.patch.object(ops_api, "process_table", slow_ps):
+            app = server.create_app(Path(td))
+            view = next(r.endpoint for r in app.routes if getattr(r, "path", "") == "/api/ops")
+            asked, beats = asyncio.create_task(view(None)), 0
+            while not asked.done():
+                await asyncio.sleep(0.02)
+                beats += 1
+            self.assertEqual((await asked)["turns"], [])
+            self.assertGreater(beats, 10)
 
 
 class QueueWhileStartingTests(unittest.TestCase):

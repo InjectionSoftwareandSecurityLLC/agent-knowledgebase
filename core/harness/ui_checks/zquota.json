@@ -40,5 +40,6 @@
    "",
    ""
   ]
- }
+ },
+  {"name": "fallback: the page's picker goes back to Claude too, so later checks' new chats use it", "eval": "(async () => { const a = document.getElementById('ctrl-adapter'); a.value = 'claude'; a.dispatchEvent(new Event('change', {bubbles: true})); const s = await KBApp.createSession(); return (await KBApp.api('/api/sessions/' + (s?.id || KBApp.currentSessionId()))).session.adapter; })()", "expect": "claude"}
 ]

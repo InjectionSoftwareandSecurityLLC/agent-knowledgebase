@@ -64,7 +64,7 @@ async def dispatch_subagent(
 
     cfg = HarnessConfig(config_dir=config_dir, kb_root=kb_root)
     reg = registry or AdapterRegistry()
-    qm = quota_mgr or QuotaManager(config_dir / "quota_state.json")
+    qm = quota_mgr or QuotaManager(config_dir)
     acfg = cfg.data.get("adapters") or {}
     overrides = acfg.get("binary_overrides") or {}
     enabled = acfg.get("enabled") or None

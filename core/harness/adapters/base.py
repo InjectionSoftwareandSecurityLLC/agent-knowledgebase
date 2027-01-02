@@ -29,7 +29,8 @@ MAX_STDERR_BYTES = 128 * 1024
 PUSH_GUARD_PROMPT = (
     "[KB-HARNESS GUARDRAIL] Never run `git push`, `git push --force`, `git reset --hard`, "
     "or `git clean -f` unless the user explicitly authorizes it in this message. "
-    "Commit locally only when work is complete."
+    "Never restart or kill the live KB Harness server from inside a turn — ask the maintainer "
+    "to click Restart or run `/restart`. Commit locally only when work is complete."
 )
 
 GIT_SHIM_TEMPLATE = """#!/usr/bin/env bash
@@ -184,6 +185,11 @@ class RunRequest:
     # into this turn's own agent. An adapter that reads `control` sets `control.ready`.
     agents_dir: str = ""
     control: "object | None" = None
+    # Durable jobs (pi_jobs.py). `resume_job`: carry on the run this chat left instead of sending the prompt, first with
+    # {"answer": {...}} or {"cancel": job id}. `drop_jobs`: end the jobs that wait for the user, then send the prompt.
+    resume_job: dict | None = None
+    drop_jobs: bool = False
+    can_ask: bool = False  # the user can answer a waiting job in this chat; a delegated agent has nobody to ask
 
 
 @dataclasses.dataclass
@@ -331,6 +337,19 @@ KB_TOOL_PROMPT = (
     "Raw grep/rg/find sweeps over `wiki/` or `skills/` are blocked in code — use `kb-tool` instead."
 )
 
+# For an adapter whose agent has the same things as tools of its own (pi-durable): those calls are durable jobs that
+# survive a restart and can wait for the user, which a bash command can't.
+NATIVE_TOOL_PROMPT = (
+    "[KB-HARNESS TOOLS] Use your own tools for the knowledgebase and its jobs, never their `kb-tool` twins in bash: "
+    "`kb_search`, `kb_read`, `kb_tasks`, `kb_recall`, `kb_gate`, `kb_journal`, `kb_schedule`, `kb_delegate`, `kb_colab`, `kb_review`. "
+    "They run as durable jobs that survive a restart. "
+    "Raw grep/rg/find sweeps over `wiki/` or `skills/` are blocked in code."
+)
+ASK_PROMPT = (
+    " When you need the user's go-ahead in the middle of a job, call `kb_journal` with action `park`, `signal` and "
+    "`prompt`: they get Approve and Decline, and you carry on with the answer."
+)
+
 THEME_PROMPT = (
     "[KB-HARNESS THEME] The UI accent color follows the task domain. When the task clearly shifts domain, run "
     "`kb-theme <theme-id>` to recolor every connected screen for this chat: core (default cyan; the "
@@ -344,6 +363,11 @@ THEME_PROMPT = (
     "only the UI and is allowed in plan mode."
 )
 
+DELEGATE_COMMAND = (
+    "run `kb-tool delegate --combo cheap --prompt \"...\"` (or use your native subagent tool / `kb_delegate` on Pi)"
+)
+DELEGATE_TOOL = "call your `kb_delegate` tool with `combo: \"cheap\"`"
+
 DELEGATION_PROMPT = (
     "[KB-HARNESS DELEGATION] The user's rule replaces any instruction to start subagents only when asked: "
     "use subagents in ways that are efficient to the task at hand given the current context, judged by the "
@@ -351,8 +375,7 @@ DELEGATION_PROMPT = (
     "many files or long logs to learn a little, mechanical edits, web lookups, spec'd code, a fresh check of "
     "finished work) to the cheapest model that can do them (Haiku for mechanical or tool-backed work, Sonnet "
     "otherwise, or the skill's free-model tools), and always name the model. To kick off a subagent from any "
-    "harness (or route a bounded job through a cheaper/free combo), run `kb-tool delegate --combo cheap "
-    "--prompt \"...\"` (or use your native subagent tool / `kb_delegate` on Pi). Keep connected work, quick "
+    "harness (or route a bounded job through a cheaper/free combo), " + DELEGATE_COMMAND + ". Keep connected work, quick "
     "back-and-forth and anything a script can do yourself. Say which you chose, in one line."
 )
 
@@ -396,7 +419,21 @@ def safe_cli_token(value: str, field_name: str = "value") -> str:
     return v
 
 
-def build_effective_prompt(req: RunRequest) -> str:
+MODEL_EFFORT_LEVELS = ("low", "medium", "high", "xhigh")
+_EFFORT_SUFFIX_RE = re.compile(r"^(?P<base>.+?)[-:](?P<effort>low|medium|high|xhigh|max)$", re.I)
+
+
+def split_model_effort(model: str) -> tuple[str, str | None]:
+    """Split a KB Harness effort-suffixed model id into (base_model, effort_level)."""
+    raw = (model or "").strip()
+    m = _EFFORT_SUFFIX_RE.match(raw)
+    if not m:
+        return raw, None
+    return m.group("base"), m.group("effort").lower()
+
+
+def build_effective_prompt(req: RunRequest, native_tools: str = "") -> str:
+    """The prompt with the harness's notes. `native_tools`: the tools note for an agent that has them itself."""
     prefix_parts = []
     if req.agent_name:
         alias_note = f" (also responds to: {', '.join(req.agent_aliases)})" if req.agent_aliases else ""
@@ -417,9 +454,9 @@ def build_effective_prompt(req: RunRequest) -> str:
     if req.mode == "plan":
         prefix_parts.append("[KB-HARNESS MODE: PLAN] Read-only mode: do not modify files or run mutating commands.")
     if req.kb_root:
-        prefix_parts.append(KB_TOOL_PROMPT)
-        prefix_parts.append(DELEGATION_PROMPT.format(
-            skill=os.path.join(req.kb_root, "core", "skills", "delegate", "SKILL.md")))
+        prefix_parts.append(native_tools or KB_TOOL_PROMPT)
+        note = DELEGATION_PROMPT.format(skill=os.path.join(req.kb_root, "core", "skills", "delegate", "SKILL.md"))
+        prefix_parts.append(note.replace(DELEGATE_COMMAND, DELEGATE_TOOL) if native_tools else note)
     if req.parallel_dir and req.mode != "plan":
         prefix_parts.append(PARALLEL_PROMPT)
     if req.write_scope and req.mode != "plan":
